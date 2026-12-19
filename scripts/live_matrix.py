@@ -175,9 +175,10 @@ def m_failclosed_bucketmap(ctx):
 def m_http_404_is_error(ctx):
     """404 必須是 FetchError，不得被吞成空清單（失敗≠缺席）。
 
-    12-20：原目標 sinyi 已軟封鎖（掛死 60s）→ 改 plvr 政府站必回 404 的路徑。"""
+    12-20 實測：sinyi 該路徑軟封鎖掛死、plvr 對無效路徑回 200 SPA 回落
+    （＝「404 當空」風險實例，政府站不能靠 HTTP 碼判存在）→ 用 toestate 真 404。"""
     try:
-        ctx["port_for"]("misc").get("https://plvr.land.moi.gov.tw/NopeNope99999")
+        ctx["port_for"]("misc").get("https://toestate.tw/nope-99999.htm")
     except FetchError as e:
         assert "404" in str(e), e
         return [f"如預期: {e}"]

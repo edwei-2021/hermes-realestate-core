@@ -38,6 +38,15 @@ class Capped(Exception):
         super().__init__(f"{why}（本輪為抽樣，非完整列舉）")
 
 
+class SourceDegraded(Exception):
+    """頁面上得去但內容不可解析（0 卡／殼不水合）＝失敗不是缺席（帶 .source）。"""
+
+    def __init__(self, source: str, why: str):
+        self.source = source
+        self.code = "degraded"
+        super().__init__(f"{source}: {why}")
+
+
 def _num(s):
     if s is None:
         return None
@@ -287,6 +296,10 @@ def rows_sinyi_sale(port, *, city_slug="taipei", zip3="103", max_pages=1):
                      wait_js="document.querySelectorAll('a[href*=\"/" "buy/house/\"]').length > 0",
                      settle_s=1.5, user_agent=UA)
         rows = _json.loads(out) if isinstance(out, str) else (out or [])
+        if not rows and n == 1:
+            # 第一頁 0 卡＝失敗不是缺席（選擇器失效／headless 被站擋，12-20 實測：
+            # 信義 list 已轉 Next.js SPA，骨架不水合→0 卡），必須如實報錯。
+            raise SourceDegraded("sinyi", "第一頁渲染 0 卡：選擇器失效或受管瀏覽器被站側抵製")
         for code, txt in rows:
             yield _sinyi_card_row(code, txt)
             n_new += 1
