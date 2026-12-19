@@ -146,3 +146,14 @@ def test_sinyi_card_row_subset():
     assert r["city"] == "台北市" and r["town"] == "中山區"
     assert r["prop_form"] == "apartment"
     assert r["price"] == 4500000 and r["ping"] == 24.5
+
+
+def test_managed_browser_fail_closed(monkeypatch):
+    """政策紀律 1（12-20 補條）：受管瀏覽器不可用＝拋錯源隔離，
+    rows_sinyi_sale 絕不降級回裸 playwright 直連。"""
+    from realestate import managed_browser as mbmod
+    monkeypatch.delenv("HERMES_EGRESSD_REPO", raising=False)
+    with pytest.raises(RuntimeError, match="browser_egress_unavailable"):
+        mbmod.render("https://www.sinyi.com.tw/buy/list/taipei/103-zip")
+    with pytest.raises(RuntimeError, match="browser_egress_unavailable"):
+        list(adapters.rows_sinyi_sale(None))

@@ -271,30 +271,25 @@ def _sinyi_card_row(code, txt):
 
 
 def rows_sinyi_sale(port, *, city_slug="taipei", zip3="103", max_pages=1):
-    """buy/list JS 殼 → 瀏覽器路徑（PV venv 有 playwright；缺件 → 拋錯走隔離）。
-    本層不用 port 抓 HTML（瀏覽器出口＝L0 瀏覽器政策），僅在缺瀏覽器時如實失敗。"""
-    from playwright.sync_api import sync_playwright   # 缺件→ImportError→源隔離
+    """buy/list JS 殼 → L0 受管瀏覽器渲染（政策紀律 1：禁止裸 launch 直連）。
+
+    port 不用——渲染出口走 sidecar 代理（同桶∕同熔斷∕同每日額度），
+    非 EgressdPort。受管瀏覽器不可用 → RuntimeError → 源隔離，
+    絕不降級回裸 playwright。
+    """
+    import json as _json
+    from .managed_browser import render
     base = f"https://www.sinyi.com.tw/buy/list/{city_slug}/{zip3}-zip"
-    with sync_playwright() as p:
-        b = p.chromium.launch(headless=True)
-        pg = b.new_page(user_agent=UA)
-        n_new = 0
-        try:
-            for n in range(1, max_pages + 1):
-                pg.goto(base + ("" if n == 1 else f"/{n}"),
-                        wait_until="domcontentloaded", timeout=45000)
-                try:
-                    pg.wait_for_selector('a[href*="/buy/house/"]', timeout=15000)
-                except Exception:              # noqa: BLE001 —— 空頁由 rows=0 處置
-                    pass
-                time.sleep(1.5)
-                import json as _json
-                rows = _json.loads(pg.evaluate(SCRAPE_JS))
-                for code, txt in rows:
-                    yield _sinyi_card_row(code, txt)
-                    n_new += 1
-                if not rows:
-                    break
-        finally:
-            b.close()
+    n_new = 0
+    for n in range(1, max_pages + 1):
+        out = render(base + ("" if n == 1 else f"/{n}"),
+                     js=SCRAPE_JS,
+                     wait_js="document.querySelectorAll('a[href*=\"/" "buy/house/\"]').length > 0",
+                     settle_s=1.5, user_agent=UA)
+        rows = _json.loads(out) if isinstance(out, str) else (out or [])
+        for code, txt in rows:
+            yield _sinyi_card_row(code, txt)
+            n_new += 1
+        if not rows:
+            break
     raise Capped("sinyi", f"出售清單頁上限 {max_pages}（zip {zip3}）")
