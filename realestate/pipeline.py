@@ -118,13 +118,17 @@ def _run_digest(task_id, cal, egress, pool, clock, slot, scan_round_id, trace_id
     if hasattr(pool, "query"):
         total = 0
         for src in (cal.get("sources") or []):
-            try:
-                got = pool.query(scan.pool_name(task_id, src),
-                                 "SELECT COUNT(*) AS n FROM records "
-                                 "WHERE gone_at IS NULL")
-            except Exception:  # noqa: BLE001 —— 首輪池尚不存在＝0，摘要不崩
-                got = []
-            total += (got[0]["n"] if got else 0)
+            # COUNT(*) returns one row even for an empty, registered pool.
+            # A failed read cannot be presented as a verified zero. Let the
+            # task's error closure preserve the failure and release its Slot.
+            got = pool.query(scan.pool_name(task_id, src),
+                             "SELECT COUNT(*) AS n FROM records "
+                             "WHERE gone_at IS NULL")
+            if (not isinstance(got, list) or len(got) != 1
+                    or not isinstance(got[0], dict)
+                    or type(got[0].get("n")) is not int or got[0]["n"] < 0):
+                raise ValueError(f"invalid L1 digest count for source {src!r}: {got!r}")
+            total += got[0]["n"]
     else:
         total = len(pool.rows)                     # 記憶體池（單元測路徑）
     counts["total"] = total

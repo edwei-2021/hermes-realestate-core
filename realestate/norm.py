@@ -18,6 +18,11 @@ def normalize(raw: dict, *, pk_field: str = "pk") -> tuple:
     pk = row.get(pk_field)
     if pk is None:
         raise ValueError(f"source row missing pk field {pk_field!r}: keys={sorted(row)}")
+    # Validate the source's own identifier before run_scan adds a source prefix.
+    # L1 only checks the final envelope key; otherwise an empty native ID would
+    # become e.g. "591:", pass L1 validation, and authorize a false removal.
+    if isinstance(pk, bool) or not str(pk).strip():
+        raise ValueError(f"source row has invalid pk field {pk_field!r}: {pk!r}")
     if "tx_kind" in row:
         row["tx_kind"] = TX_KIND.get(row["tx_kind"], row["tx_kind"])
     if "prop_form" in row:
