@@ -213,8 +213,11 @@ def _fetch(egress, src, cursor):
     """抓取埠向後相容：adapter 宣告 cursor 參數才傳重啟頁碼（覆核 R2 B2）。"""
     import inspect
     try:
-        if "cursor" in inspect.signature(egress.fetch).parameters:
-            return egress.fetch(src, cursor=cursor)
-    except (TypeError, ValueError):  # 無法內省的 callable＝按舊協定呼叫
-        pass
+        signature = inspect.signature(egress.fetch)
+    except (TypeError, ValueError):  # Only introspection failures use the old port.
+        signature = None
+    # Call the adapter outside the try: its TypeError/ValueError is a fetch
+    # failure, never a reason to silently repeat a request without cursor.
+    if signature is not None and "cursor" in signature.parameters:
+        return egress.fetch(src, cursor=cursor)
     return egress.fetch(src)

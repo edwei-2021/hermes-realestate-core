@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 
@@ -56,6 +57,7 @@ def run_scan(task_id: str, *, egress, pool, clock, slot=None,
     preempted = False
     for src in sources:
         rows_out: list[tuple[str, dict]] = []
+        records_out: list[dict] = []
         failure = None
         invalid = 0
         complete = False
@@ -67,12 +69,17 @@ def run_scan(task_id: str, *, egress, pool, clock, slot=None,
             for raw in it:                         # iterator 完整耗盡才走到這之後
                 try:
                     pk, row = norm.normalize(raw, pk_field=pkf.get(src, "pk"))
-                except ValueError:
-                    invalid += 1                   # 無效列＝驗證失敗，不授權缺席（R2 B1）
+                    if not pk.startswith(f"{src}:"):
+                        pk = f"{src}:{pk}"         # source-qualified identity
+                    # Validate L1's generic envelope and JSON payload rules
+                    # before authorizing full_round, also with a fake pool.
+                    record = to_envelope(row, fetched_at_s=observed, key=pk)
+                    json.dumps(record["payload"], ensure_ascii=False, allow_nan=False)
+                except (ValueError, TypeError, OverflowError):
+                    invalid += 1                   # row error => incomplete source
                     continue
-                if not pk.startswith(f"{src}:"):
-                    pk = f"{src}:{pk}"             # 源限定身分（覆核 12-19 P0-2）
                 rows_out.append((pk, row))
+                records_out.append(record)
             complete = True
         except Exception as e:  # noqa: BLE001 —— 含迭代中途的 FetchError
             if not _is_fetch_error(e):
@@ -86,9 +93,7 @@ def run_scan(task_id: str, *, egress, pool, clock, slot=None,
             complete = False
             failure = failure or f"invalid_rows:{src}"
         if use_l1:
-            records = [to_envelope(row, fetched_at_s=observed, key=pk)
-                       for pk, row in rows_out]
-            pool.ingest(pool_name(task_id, src), records,
+            pool.ingest(pool_name(task_id, src), records_out,
                         trace_id=trace_id or f"{task_id}-scan",
                         scan_round_id=scan_round_id,
                         full_round=complete,       # 完整列舉才准 full_round
@@ -101,7 +106,7 @@ def run_scan(task_id: str, *, egress, pool, clock, slot=None,
                                         rows=len(rows_out), failure=failure,
                                         invalid=invalid))
         if invalid:
-            notes.append(f"source {src} 剔除無 pk 列 {invalid} 筆（記帳不靜默）")
+            notes.append(f"source {src} 剔除驗證失敗列 {invalid} 筆（記帳不靜默）")
         if slot is not None and not slot.checkpoint():
             preempted = True
             notes.append(f"preempted after source {src}")
