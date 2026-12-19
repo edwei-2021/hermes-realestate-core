@@ -59,6 +59,7 @@ def run_scan(task_id: str, *, egress, pool, clock, slot=None,
         failure = None
         invalid = 0
         complete = False
+        observed = int(clock.now())                # 一源一觀測戳（覆核 R2 M1）
         try:
             it = egress.fetch(src)
             if not isinstance(it, (list, tuple)):
@@ -67,7 +68,7 @@ def run_scan(task_id: str, *, egress, pool, clock, slot=None,
                 try:
                     pk, row = norm.normalize(raw, pk_field=pkf.get(src, "pk"))
                 except ValueError:
-                    invalid += 1
+                    invalid += 1                   # 無效列＝驗證失敗，不授權缺席（R2 B1）
                     continue
                 if not pk.startswith(f"{src}:"):
                     pk = f"{src}:{pk}"             # 源限定身分（覆核 12-19 P0-2）
@@ -79,13 +80,19 @@ def run_scan(task_id: str, *, egress, pool, clock, slot=None,
             failure = f"{type(e).__name__}:{getattr(e, 'source', src)}"
             complete = False                       # 部分列舉絕不標 complete（P0-2）
             notes.append(f"source {src} fetch failed → partial（失敗≠缺席，R2）")
+        if invalid:
+            # 覆核 R2 B1：任何身份/結構驗證失敗 → 該源覆蓋未完成，
+            # full_round 一律 False——無效列絕不授權缺席結算。
+            complete = False
+            failure = failure or f"invalid_rows:{src}"
         if use_l1:
-            records = [to_envelope(row, fetched_at_s=clock.now(), key=pk)
+            records = [to_envelope(row, fetched_at_s=observed, key=pk)
                        for pk, row in rows_out]
             pool.ingest(pool_name(task_id, src), records,
                         trace_id=trace_id or f"{task_id}-scan",
                         scan_round_id=scan_round_id,
-                        full_round=complete)       # 完整列舉才准 full_round
+                        full_round=complete,       # 完整列舉才准 full_round
+                        now=observed)              # 缺席事件用注入時鐘（R2 M1）
         else:
             for pk, row in rows_out:
                 pool.upsert(pk, row)

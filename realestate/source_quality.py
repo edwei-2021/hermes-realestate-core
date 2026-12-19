@@ -111,14 +111,25 @@ class QualityLedger:
             raise ValueError("duplicate source/dataset/scan_id")
         self._events[key] = observation
 
-    def summarize(self, source: str, dataset: str, *, since_s: int, as_of_s: int,
+    def summarize(self, source: str, dataset: str, *, scope_id: str | None = None,
+                  since_s: int, as_of_s: int,
                   thresholds: QualityThresholds = QualityThresholds()) -> QualitySummary:
         _nonnegative("since_s", since_s)
         _nonnegative("as_of_s", as_of_s)
         if since_s > as_of_s:
             raise ValueError("since_s after as_of_s")
+
+        def _match(e) -> bool:
+            if e.source != source or e.dataset != dataset:
+                return False
+            # 覆核 R2 X3：scope 是身分的一部分——指定 scope 時只看該 scope，
+            # 東區掃描不得把西區過期覆蓋洗成 FRESH。
+            if scope_id is not None and e.scope_id != scope_id:
+                return False
+            return True
+
         events = [e for e in self._events.values()
-                  if e.source == source and e.dataset == dataset and since_s <= e.observed_at_s <= as_of_s]
+                  if _match(e) and since_s <= e.observed_at_s <= as_of_s]
         completed = sum(e.complete for e in events)
         # Row quality is measured over observed valid rows, including partial
         # scans; it cannot make a scan complete or authorize a full round.
@@ -135,14 +146,15 @@ class QualityLedger:
         # recent complete observation in all history up to as_of_s; otherwise
         # a previously known but now stale source would appear UNKNOWN.
         last = max((e.observed_at_s for e in self._events.values()
-                    if e.source == source and e.dataset == dataset
-                    and e.complete and e.observed_at_s <= as_of_s
-                    and e.scope_id is not None), default=None)
+                    if _match(e) and e.complete and e.observed_at_s <= as_of_s
+                    and (scope_id is not None or e.scope_id is not None)),
+                   default=None)
         freshness = "UNKNOWN" if last is None else (
             "FRESH" if as_of_s - last <= thresholds.max_staleness_s else "STALE")
         # 口徑（12-19 覆核 P1∕X3）：scope 是身分的一部分——無 scope 的觀測
-        # 不能斷言「該 scope 的新鮮度」；窗口內任一無 scope 觀測 → UNKNOWN。
-        if any(e.scope_id is None for e in events):
+        # 不能斷言「該 scope 的新鮮度」；未指定 scope 的匯總若窗口內有
+        # 無 scope 觀測 → UNKNOWN（指定 scope 的查詢不受其他 scope 污染）。
+        if scope_id is None and any(e.scope_id is None for e in events):
             freshness = "UNKNOWN"
         alerts = []
         if complete_rate is not None and complete_rate < thresholds.min_complete_rate:

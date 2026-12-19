@@ -13,6 +13,7 @@ import pathlib
 from dataclasses import dataclass, field
 
 from . import calibers, scan
+from .envelope import to_envelope
 
 _PRIORITY = {"manual": "manual", "scheduled": "scheduled",
              "interactive": "interactive"}
@@ -51,6 +52,7 @@ def _end(slot, status: str) -> None:
 def run_task(task_id: str, *, scheduler=None, egress, pool, delivery, clock,
              trigger: str = "scheduled", cursor_dir=None,
              scan_round_id=None, trace_id=None) -> RunResult:
+    cal = None
     slot = None
     if scheduler is not None:
         admitted = scheduler.run_begin(
@@ -62,10 +64,12 @@ def run_task(task_id: str, *, scheduler=None, egress, pool, delivery, clock,
         if hasattr(admitted, "end"):               # L2 Slot＝准入（覆核 12-19 P0-1）
             slot = admitted
 
-    cal = calibers.load(task_id)
-    kind = cal.get("kind", "scan")
     notes: list = []
     try:
+        # 准入後的一切（含口徑載入）都在同一保護域（覆核 R2 B3：
+        # preflight 例外不得外逃洩漏 Slot）——exactly-once 收尾。
+        cal = calibers.load(task_id)
+        kind = cal.get("kind", "scan")
         if kind == "scan":
             r = scan.run_scan(task_id, egress=egress, pool=pool, clock=clock,
                               slot=slot, scan_round_id=scan_round_id,
@@ -109,7 +113,21 @@ def _run_digest(task_id, cal, egress, pool, clock, slot, scan_round_id, trace_id
     r = scan.run_scan(task_id, egress=egress, pool=pool, clock=clock, slot=slot,
                       scan_round_id=scan_round_id, trace_id=trace_id)
     counts = dict(r.counts)
-    counts["total"] = len(pool.rows)               # 摘要一律從池驗證（驗收規格）
+    # 覆核 R2 B2：total＝對宣告的各源池下真 L1 SELECT（非 FakePool.rows）；
+    # 定義＝目前未 gone 的列數（未经 crosswalk 去重——去重视图另案）。
+    if hasattr(pool, "query"):
+        total = 0
+        for src in (cal.get("sources") or []):
+            try:
+                got = pool.query(scan.pool_name(task_id, src),
+                                 "SELECT COUNT(*) AS n FROM records "
+                                 "WHERE gone_at IS NULL")
+            except Exception:  # noqa: BLE001 —— 首輪池尚不存在＝0，摘要不崩
+                got = []
+            total += (got[0]["n"] if got else 0)
+    else:
+        total = len(pool.rows)                     # 記憶體池（單元測路徑）
+    counts["total"] = total
     return RunResult(status=r.status, counts=counts, notes=list(r.notes), results=r.results)
 
 
@@ -136,14 +154,30 @@ def _run_backfill(task_id, cal, egress, pool, clock, cursor_dir, slot) -> RunRes
                 return RunResult(status="yielded", cursor=cursor,
                                  resumed_from=resumed_from,
                                  notes=[f"yielded at cursor={cursor}"])
-            rows = egress.fetch(src)
+            rows = _fetch(egress, src, cursor)     # 重啟帶游標（支援的 adapter）
             if not rows:
                 break
-            for raw in rows:
-                pk, row = _norm(pkf, raw)
-                if not pk.startswith(f"{src}:"):
-                    pk = f"{src}:{pk}"
-                pool.upsert(pk, row)
+            if hasattr(pool, "ingest"):
+                # 覆核 R2 B2：真 L1 回填走與掃描同一 ingest 埠——源限定
+                # envelope＋full_round=False（回填≠全集，不推進缺席）＋
+                # 穩定 scan_round_id 可重放；游標只在 L1 落庫後才前進。
+                observed = int(clock.now())
+                envs = []
+                for raw in rows:
+                    pk, row = _norm(pkf, raw)
+                    if not pk.startswith(f"{src}:"):
+                        pk = f"{src}:{pk}"
+                    envs.append(to_envelope(row, fetched_at_s=observed, key=pk))
+                pool.ingest(scan.pool_name(task_id, src), envs,
+                            trace_id=f"backfill:{task_id}",
+                            scan_round_id=f"backfill-p{cursor}",
+                            full_round=False, now=observed)
+            else:
+                for raw in rows:
+                    pk, row = _norm(pkf, raw)
+                    if not pk.startswith(f"{src}:"):
+                        pk = f"{src}:{pk}"
+                    pool.upsert(pk, row)
             cursor += len(rows)
             save()
     except Exception as e:  # noqa: BLE001 —— 任何中斷都存游標，回 error 由上層發一則
@@ -169,3 +203,14 @@ def _run_crawl(task_id, cal, egress, pool, clock, slot, scan_round_id, trace_id)
 def _norm(pkf, raw):
     from . import norm as _n
     return _n.normalize(raw, pk_field=pkf)
+
+
+def _fetch(egress, src, cursor):
+    """抓取埠向後相容：adapter 宣告 cursor 參數才傳重啟頁碼（覆核 R2 B2）。"""
+    import inspect
+    try:
+        if "cursor" in inspect.signature(egress.fetch).parameters:
+            return egress.fetch(src, cursor=cursor)
+    except (TypeError, ValueError):  # 無法內省的 callable＝按舊協定呼叫
+        pass
+    return egress.fetch(src)
