@@ -18,6 +18,8 @@ def to_envelope(std: dict, *, fetched_at_s: int, key: str | None = None) -> dict
         key = std["id"]
     if not isinstance(key, str) or not key:
         raise ValueError(f"envelope key must be a non-empty str, got {key!r}")
+    if isinstance(fetched_at_s, bool) or not isinstance(fetched_at_s, (int, float)):
+        raise ValueError(f"fetched_at_s must be epoch seconds (int/float), got {fetched_at_s!r}")
     fetched_at = int(fetched_at_s)          # 整數 Unix 秒（X3 同時間基準）
     if fetched_at < 0:
         raise ValueError(f"fetched_at must be non-negative epoch seconds: {fetched_at}")

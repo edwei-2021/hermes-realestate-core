@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import re
 from dataclasses import dataclass, field
 
 from . import calibers, scan
@@ -31,7 +32,12 @@ class RunResult:
     slot_end: str | None = None      # Slot 收口狀態（done|failed|yielded，可觀測）
 
 
+_TASK_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\Z")
+
+
 def _cursor_path(cursor_dir, task_id: str) -> pathlib.Path:
+    if not isinstance(task_id, str) or not _TASK_ID_RE.match(task_id or ""):
+        raise ValueError(f"illegal task_id for cursor path: {task_id!r}")
     return pathlib.Path(cursor_dir) / f"{task_id}.json"
 
 
@@ -54,18 +60,22 @@ def run_task(task_id: str, *, scheduler=None, egress, pool, delivery, clock,
              scan_round_id=None, trace_id=None) -> RunResult:
     cal = None
     slot = None
-    if scheduler is not None:
-        admitted = scheduler.run_begin(
-            task_id, priority=_PRIORITY.get(trigger, "scheduled"))
-        if hasattr(admitted, "reason"):            # L2 Yielded(name, reason, waited_s)
-            reason = admitted.reason
-            return RunResult(status="yielded", yielded=reason,
-                             notes=[f"scheduler yielded: {reason}"])
-        if hasattr(admitted, "end"):               # L2 Slot＝准入（覆核 12-19 P0-1）
-            slot = admitted
-
     notes: list = []
     try:
+        if scheduler is not None:
+            admitted = scheduler.run_begin(
+                task_id, priority=_PRIORITY.get(trigger, "scheduled"))
+            if hasattr(admitted, "reason"):        # L2 Yielded(name, reason, waited_s)
+                reason = admitted.reason
+                return RunResult(status="yielded", yielded=reason,
+                                 notes=[f"scheduler yielded: {reason}"])
+            if hasattr(admitted, "end"):           # L2 Slot＝准入（覆核 12-19 P0-1）
+                slot = admitted
+            else:
+                # 准入回傳不认识的物件＝未取得 Slot，禁止無 Slot 硬跑。
+                raise TypeError(
+                    f"scheduler.run_begin returned unexpected object "
+                    f"{admitted!r}; admission not enforced")
         # 准入後的一切（含口徑載入）都在同一保護域（覆核 R2 B3：
         # preflight 例外不得外逃洩漏 Slot）——exactly-once 收尾。
         cal = calibers.load(task_id)
@@ -142,6 +152,8 @@ def _run_backfill(task_id, cal, egress, pool, clock, cursor_dir, slot) -> RunRes
     path = _cursor_path(cursor_dir, task_id) if cursor_dir else None
     cursor = 0
     resumed_from = None
+    invalid_total = 0
+    bf_notes: list = []
     if path and path.exists():
         cursor = json.loads(path.read_text(encoding="utf-8"))["cursor"]
         resumed_from = cursor
@@ -161,28 +173,35 @@ def _run_backfill(task_id, cal, egress, pool, clock, cursor_dir, slot) -> RunRes
             rows = _fetch(egress, src, cursor)     # 重啟帶游標（支援的 adapter）
             if not rows:
                 break
-            if hasattr(pool, "ingest"):
-                # 覆核 R2 B2：真 L1 回填走與掃描同一 ingest 埠——源限定
-                # envelope＋full_round=False（回填≠全集，不推進缺席）＋
-                # 穩定 scan_round_id 可重放；游標只在 L1 落庫後才前進。
-                observed = int(clock.now())
-                envs = []
-                for raw in rows:
+            # 覆核 R2 B2＋R5：真 L1 回填走與掃描同一 ingest 埠——源限定
+            # envelope＋full_round=False（回填≠全集，不推進缺席）＋穩定
+            # scan_round_id 可重放；行級驗證隔離（ poison 列跳過記帳，
+            # 游標照常前進——否則一列壞資料永久卡死回填）。
+            observed = int(clock.now())
+            page, bad = [], 0
+            for raw in rows:
+                try:
                     pk, row = _norm(pkf, raw)
                     if not pk.startswith(f"{src}:"):
                         pk = f"{src}:{pk}"
-                    envs.append(to_envelope(row, fetched_at_s=observed, key=pk))
-                pool.ingest(scan.pool_name(task_id, src), envs,
+                    env = to_envelope(row, fetched_at_s=observed, key=pk)
+                    json.dumps(env["payload"], ensure_ascii=False, allow_nan=False)
+                except (ValueError, TypeError, OverflowError):
+                    bad += 1
+                    continue
+                page.append((pk, row, env))
+            if bad:
+                invalid_total += bad
+                bf_notes.append(f"backfill skipped {bad} invalid rows at cursor={cursor}")
+            if hasattr(pool, "ingest"):
+                pool.ingest(scan.pool_name(task_id, src), [e for _, _, e in page],
                             trace_id=f"backfill:{task_id}",
                             scan_round_id=f"backfill-p{cursor}",
                             full_round=False, now=observed)
             else:
-                for raw in rows:
-                    pk, row = _norm(pkf, raw)
-                    if not pk.startswith(f"{src}:"):
-                        pk = f"{src}:{pk}"
+                for pk, row, _ in page:
                     pool.upsert(pk, row)
-            cursor += len(rows)
+            cursor += len(rows)                    # 壞列已記帳＝已處理，游標前進
             save()
     except Exception as e:  # noqa: BLE001 —— 任何中斷都存游標，回 error 由上層發一則
         save()
@@ -190,9 +209,10 @@ def _run_backfill(task_id, cal, egress, pool, clock, cursor_dir, slot) -> RunRes
             status="error",
             notes=[f"{type(e).__name__}: {e} (cursor={cursor} saved)"],
             cursor=cursor)
-    return RunResult(status="done", counts={"processed": cursor}, cursor=cursor,
-                     resumed_from=resumed_from,
-                     notes=[f"resumed from {resumed_from}"] if resumed_from is not None else [])
+    counts = {"processed": cursor, "invalid_rows": invalid_total}
+    done_notes = [f"resumed from {resumed_from}"] if resumed_from is not None else []
+    return RunResult(status="done", counts=counts, cursor=cursor,
+                     resumed_from=resumed_from, notes=done_notes + bf_notes)
 
 
 def _run_crawl(task_id, cal, egress, pool, clock, slot, scan_round_id, trace_id) -> RunResult:

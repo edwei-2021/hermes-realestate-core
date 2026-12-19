@@ -52,6 +52,13 @@ def run_scan(task_id: str, *, egress, pool, clock, slot=None,
     sources = cal.get("sources") or []
     pkf = cal.get("pk_field") or {}
     use_l1 = hasattr(pool, "ingest")               # 真 L1 適配 vs 記憶體池
+    if use_l1 and sources and scan_round_id is None:
+        # L1 的去重鍵就是 scan_round_id；None 繞過它 → 重放會重複結算
+        # missing_rounds（live probe 實測 marked_gone+1）＝重放假除牌。
+        raise ValueError(
+            "scan_round_id is required when scanning into L1: without a round "
+            "id, full_round settlement bypasses L1 replay dedup and can "
+            "falsely mark records gone on replay")
     results, notes = [], []
     n_rows = 0
     preempted = False
@@ -93,11 +100,18 @@ def run_scan(task_id: str, *, egress, pool, clock, slot=None,
             complete = False
             failure = failure or f"invalid_rows:{src}"
         if use_l1:
-            pool.ingest(pool_name(task_id, src), records_out,
-                        trace_id=trace_id or f"{task_id}-scan",
-                        scan_round_id=scan_round_id,
-                        full_round=complete,       # 完整列舉才准 full_round
-                        now=observed)              # 缺席事件用注入時鐘（R2 M1）
+            try:
+                pool.ingest(pool_name(task_id, src), records_out,
+                            trace_id=trace_id or f"{task_id}-scan",
+                            scan_round_id=scan_round_id,
+                            full_round=complete,   # 完整列舉才准 full_round
+                            now=observed)          # 缺席事件用注入時鐘（R2 M1）
+            except Exception as e:  # noqa: BLE001 —— 只隔離 L1 宣告的錯誤族
+                if type(e).__name__ != "DatacoreError":
+                    raise                          # 非 L1 契約例外＝程式錯誤，照常外逃
+                complete = False
+                failure = failure or f"ingest_error:{src}"
+                notes.append(f"source {src} ingest failed → partial（失敗≠缺席，R2）")
         else:
             for pk, row in rows_out:
                 pool.upsert(pk, row)

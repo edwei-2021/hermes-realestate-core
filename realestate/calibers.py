@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import pathlib
+import re
 
 import yaml
 
@@ -28,7 +29,12 @@ def _conv(obj):
     return obj
 
 
+_TASK_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\Z")
+
+
 def load(task_id: str) -> dict:
+    if not isinstance(task_id, str) or not _TASK_ID_RE.match(task_id or ""):
+        raise KeyError(f"illegal task_id {task_id!r} (path-safe [A-Za-z0-9_-] only)")
     p = _ROOT / "reg" / "calibers" / f"{task_id}.yaml"
     if not p.exists():
         raise KeyError(f"caliber not registered for task '{task_id}' (R7: 口徑未登錄)")
