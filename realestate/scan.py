@@ -37,6 +37,23 @@ class ScanResult:
     results: list = field(default_factory=list)   # list[SourceScanResult]
 
 
+def _describe_error(exc: Exception) -> str:
+    """下層的宣告碼∕明細是下游決策資訊（datacore errors.py 正典：code 為固定
+    字串，下游據此決策），本層分類只做前綴、嚴禁改寫掉原因。"""
+    parts = []
+    code = getattr(exc, "code", None)
+    msg = str(exc)
+    if code:
+        parts.append(str(code))
+    if msg and msg not in parts:
+        parts.append(msg)
+    detail = ":".join(parts) or type(exc).__name__
+    source = getattr(exc, "source", None)
+    if source is not None and str(source) not in detail:
+        detail = f"{detail}@{source}"
+    return detail
+
+
 def _is_fetch_error(exc: Exception) -> bool:
     return type(exc).__name__ == "FetchError" or hasattr(exc, "source")
 
@@ -91,7 +108,7 @@ def run_scan(task_id: str, *, egress, pool, clock, slot=None,
         except Exception as e:  # noqa: BLE001 —— 含迭代中途的 FetchError
             if not _is_fetch_error(e):
                 raise
-            failure = f"{type(e).__name__}:{getattr(e, 'source', src)}"
+            failure = f"{type(e).__name__}:{_describe_error(e)}"
             complete = False                       # 部分列舉絕不標 complete（P0-2）
             notes.append(f"source {src} fetch failed → partial（失敗≠缺席，R2）")
         if invalid:
@@ -110,8 +127,9 @@ def run_scan(task_id: str, *, egress, pool, clock, slot=None,
                 if type(e).__name__ != "DatacoreError":
                     raise                          # 非 L1 契約例外＝程式錯誤，照常外逃
                 complete = False
-                failure = failure or f"ingest_error:{src}"
-                notes.append(f"source {src} ingest failed → partial（失敗≠缺席，R2）")
+                cause = _describe_error(e)
+                failure = failure or f"ingest_error:{src}:{cause}"
+                notes.append(f"source {src} ingest failed（{cause}）→ partial（失敗≠缺席，R2）")
         else:
             for pk, row in rows_out:
                 pool.upsert(pk, row)

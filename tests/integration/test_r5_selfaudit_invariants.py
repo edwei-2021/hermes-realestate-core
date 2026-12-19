@@ -66,6 +66,7 @@ def test_unregistered_pool_must_not_block_other_sources(tmp_path):
                  pool=dc, clock=Clock(), scan_round_id="r1")
     assert r.status == "partial"
     assert r.results[0].failure and "591" in r.results[0].failure
+    assert "pool_unknown" in r.results[0].failure   # L1 宣告碼不得被本層標籤改寫掉
     assert r.results[1].complete and r.results[1].rows == 1
 
 
