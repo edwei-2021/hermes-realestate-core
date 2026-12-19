@@ -25,6 +25,7 @@ jobs:
         run: python -c "import realestate; print(realestate.__version__)"
       - name: Collected (unit)
         run: |
+          set -o pipefail
           python -m pytest tests -q --ignore=tests/integration --collect-only | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Tests
         timeout-minutes: 10
@@ -38,6 +39,10 @@ jobs:
     strategy:
       matrix:
         python-version: ["3.11", "3.13"]
+    env:
+      # job 層統一注入：collected∕測試∕optional 步驟同環境（缺件一律顯性紅）
+      PYTHONPATH: "${{ github.workspace }}/_pins/hermes-datacore:${{ github.workspace }}/_pins/hermes-opscore"
+      HERMES_DATACORE_SYNC: "OFF"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -63,17 +68,14 @@ jobs:
           test "$(git -C _pins/hermes-opscore rev-parse HEAD)" = "$L23_PIN"
       - name: Collected (full)
         run: |
-          python -m pytest tests -q --collect-only | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"
+          set -o pipefail
+          python -m pytest tests -q --collect-only 2>&1 | tee collected.log | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Integration tests (required L1+L2/L3+expert probes)
         timeout-minutes: 15
-        env:
-          PYTHONPATH: "${{ github.workspace }}/_pins/hermes-datacore:${{ github.workspace }}/_pins/hermes-opscore"
-          HERMES_DATACORE_SYNC: "OFF"
         run: |
+          set -o pipefail
           python -m pytest tests -q | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Optional X1 X3 gate (labeled separate)
-        env:
-          PYTHONPATH: "${{ github.workspace }}/_pins/hermes-datacore:${{ github.workspace }}/_pins/hermes-opscore"
-          HERMES_DATACORE_SYNC: "OFF"
         run: |
+          set -o pipefail
           python -m pytest tests/test_x1_x3_adopted.py -q | tee -a "$GITHUB_STEP_SUMMARY"
