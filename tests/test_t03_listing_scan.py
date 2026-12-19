@@ -35,4 +35,4 @@ def test_land_included_no_filter():
                     "sinyi": lambda **k: []})
     p = FakePool()
     run_scan("t03", egress=e, pool=p, clock=FakeClock())
-    assert set(p.rows) == {"L1", "B1"}
+    assert set(p.rows) == {"591:L1", "591:B1"}   # 源限定身分（覆核 12-19 P0-2）

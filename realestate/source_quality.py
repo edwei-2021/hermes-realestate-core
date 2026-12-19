@@ -136,9 +136,14 @@ class QualityLedger:
         # a previously known but now stale source would appear UNKNOWN.
         last = max((e.observed_at_s for e in self._events.values()
                     if e.source == source and e.dataset == dataset
-                    and e.complete and e.observed_at_s <= as_of_s), default=None)
+                    and e.complete and e.observed_at_s <= as_of_s
+                    and e.scope_id is not None), default=None)
         freshness = "UNKNOWN" if last is None else (
             "FRESH" if as_of_s - last <= thresholds.max_staleness_s else "STALE")
+        # 口徑（12-19 覆核 P1∕X3）：scope 是身分的一部分——無 scope 的觀測
+        # 不能斷言「該 scope 的新鮮度」；窗口內任一無 scope 觀測 → UNKNOWN。
+        if any(e.scope_id is None for e in events):
+            freshness = "UNKNOWN"
         alerts = []
         if complete_rate is not None and complete_rate < thresholds.min_complete_rate:
             alerts.append("incomplete_coverage")

@@ -1,16 +1,19 @@
 """C1/C7/C10 反例測：全部打**真 L1 pin（52f3989）**，非 FakePool。
 今日即應綠＝證明「池拓撲∕complete 範圍」修法在已定稿 L1 上成立，且混池誤殺反例可執行重現。
 """
+import os
 import pathlib
 import sys
 import tempfile
 
-import pytest
-
-_ROOT = pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(_ROOT.parent / "hermes-datacore"))
-datacore = pytest.importorskip("datacore")
-Datacore = datacore.Datacore
+_ROOT = pathlib.Path(__file__).resolve().parents[2]
+for _p in (os.environ.get("HERMES_DATACORE_ROOT"),
+           _ROOT / "_pins" / "hermes-datacore",
+           _ROOT.parent / "hermes-datacore"):
+    if _p and pathlib.Path(_p).is_dir():
+        sys.path.insert(0, str(_p))
+        break
+from datacore import Datacore   # 缺件＝collection error，不是 skip（覆核 12-19 P1-7）
 
 
 def _dc():

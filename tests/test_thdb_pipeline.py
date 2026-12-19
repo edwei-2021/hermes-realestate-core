@@ -28,6 +28,7 @@ def test_backfill_resumes_from_cursor(tmp_path):
 def test_crash_still_delivers_closure():
     d = FakeDelivery()
     class Boom(FakeEgress):
-        def fetch(self, *a, **k): raise FetchError("crash")
+        def fetch(self, *a, **k): raise RuntimeError("crash")   # 崩潰＝非預期例外
     run_task("thdb_crawl", egress=Boom(), pool=FakePool(), delivery=d, clock=FakeClock())
     assert d.sent and "error" in d.sent[-1][1].lower()      # 崩潰路徑也收尾送達
+    assert len(d.sent) == 1                                 # 每 run 唯一一則（覆核 P0-4）

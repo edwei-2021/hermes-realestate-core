@@ -1,17 +1,21 @@
-"""掃描∕投递邊界（SPEC-ARCH §1；C7/C2）。
+"""掃描∕抓取邊界（SPEC-ARCH §1；C7/C2；覆核 12-19 P0-2）。
 
-- 抓取失敗源 ≠ 缺席：失敗源 0 筆嚴禁寫成 diff removal（R2）。
-- complete 語意屬整個源∕dataset∕scan 範圍（含分頁∕驗證）；v1 每源單次
-  fetch，多頁源由 adapter 的 fetch_pages 延伸。
-- 提交列只含實質欄位；同資料重跑零新 revision（冪等，C2）。
-- absence∕full_round 屬 L1 輪政策（test_absence_scope_real_l1 於 pin 驗證），
-  本模組 v1 不做下架判定——観測面由 realestate.source_quality 記錄。
+抓取埠契約（覆核 12-19 P0-2）：egress.fetch(source) 回
+  - list／tuple ＝ 完整列舉（adapter 保證一次給齊）；
+  - iterator ＝ 分頁源：完整耗盡＝complete，迭代中拋例外＝partial，
+    例外一律不外逃。嚴禁從「回了一個 list」以外的事實推定 complete。
+身分：池鍵一律源限定 `<source>:<pk>`——591 與 Sinyi 同名 native ID 不得
+互相覆寫；真 L1 池（有 ingest）走 per-source 物理池 <task>_<source>，
+經 to_envelope 提交，full_round 只在完整列舉時為 True（absence 政策歸 L1）。
+失敗源 ≠ 缺席：0 筆嚴禁寫成 diff removal（R2）。
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from . import calibers, norm
+from .envelope import to_envelope
 
 
 @dataclass
@@ -20,11 +24,13 @@ class SourceScanResult:
     complete: bool
     rows: int = 0
     failure: str | None = None
+    invalid: int = 0                 # 缺 pk 等整列校驗失敗數（不計入 complete）
+    dataset: str = "default"
 
 
 @dataclass
 class ScanResult:
-    status: str                      # done | partial | error | yielded
+    status: str                      # done | partial | yielded
     counts: dict = field(default_factory=dict)
     notes: list = field(default_factory=list)
     results: list = field(default_factory=list)   # list[SourceScanResult]
@@ -34,30 +40,69 @@ def _is_fetch_error(exc: Exception) -> bool:
     return type(exc).__name__ == "FetchError" or hasattr(exc, "source")
 
 
-def run_scan(task_id: str, *, egress, pool, clock) -> ScanResult:
+def pool_name(task_id: str, source: str) -> str:
+    """真 L1 物理池名（KEY 字符集）：每源∕任務獨立池，歷史互不覆寫。"""
+    return re.sub(r"[^a-z0-9_]", "_", f"{task_id}_{source}".lower())
+
+
+def run_scan(task_id: str, *, egress, pool, clock, slot=None,
+             scan_round_id=None, trace_id=None) -> ScanResult:
     cal = calibers.load(task_id)
     sources = cal.get("sources") or []
     pkf = cal.get("pk_field") or {}
+    use_l1 = hasattr(pool, "ingest")               # 真 L1 適配 vs 記憶體池
     results, notes = [], []
     n_rows = 0
+    preempted = False
     for src in sources:
+        rows_out: list[tuple[str, dict]] = []
+        failure = None
+        invalid = 0
+        complete = False
         try:
-            raw_rows = egress.fetch(src)
-        except Exception as e:  # FetchError（duck-typed port 例外）
+            it = egress.fetch(src)
+            if not isinstance(it, (list, tuple)):
+                it = iter(it)
+            for raw in it:                         # iterator 完整耗盡才走到這之後
+                try:
+                    pk, row = norm.normalize(raw, pk_field=pkf.get(src, "pk"))
+                except ValueError:
+                    invalid += 1
+                    continue
+                if not pk.startswith(f"{src}:"):
+                    pk = f"{src}:{pk}"             # 源限定身分（覆核 12-19 P0-2）
+                rows_out.append((pk, row))
+            complete = True
+        except Exception as e:  # noqa: BLE001 —— 含迭代中途的 FetchError
             if not _is_fetch_error(e):
                 raise
-            results.append(SourceScanResult(source=src, complete=False,
-                                            failure=f"FetchError:{getattr(e, 'source', src)}"))
+            failure = f"{type(e).__name__}:{getattr(e, 'source', src)}"
+            complete = False                       # 部分列舉絕不標 complete（P0-2）
             notes.append(f"source {src} fetch failed → partial（失敗≠缺席，R2）")
-            continue
-        stored = 0
-        for raw in raw_rows:
-            pk, row = norm.normalize(raw, pk_field=pkf.get(src, "pk"))
-            pool.upsert(pk, row)
-            stored += 1
-        n_rows += stored
-        results.append(SourceScanResult(source=src, complete=True, rows=stored))
-    status = "done" if all(r.complete for r in results) else "partial"
+        if use_l1:
+            records = [to_envelope(row, fetched_at_s=clock.now(), key=pk)
+                       for pk, row in rows_out]
+            pool.ingest(pool_name(task_id, src), records,
+                        trace_id=trace_id or f"{task_id}-scan",
+                        scan_round_id=scan_round_id,
+                        full_round=complete)       # 完整列舉才准 full_round
+        else:
+            for pk, row in rows_out:
+                pool.upsert(pk, row)
+        n_rows += len(rows_out)
+        results.append(SourceScanResult(source=src, complete=complete,
+                                        rows=len(rows_out), failure=failure,
+                                        invalid=invalid))
+        if invalid:
+            notes.append(f"source {src} 剔除無 pk 列 {invalid} 筆（記帳不靜默）")
+        if slot is not None and not slot.checkpoint():
+            preempted = True
+            notes.append(f"preempted after source {src}")
+            break
+    if preempted:
+        status = "yielded"
+    else:
+        status = "done" if all(r.complete for r in results) else "partial"
     counts = {"rows": n_rows,
               "sources_ok": sum(1 for r in results if r.complete),
               "sources_failed": sum(1 for r in results if not r.complete)}

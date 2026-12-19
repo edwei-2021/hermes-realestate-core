@@ -1,8 +1,10 @@
 """任務註冊表（L2 SPEC-REGISTRY 對應）＋死路徑閘（C10：RegistryError 帶碼）.
 
-validate() 檢查：cron 五欄可解析且值域合法、deliver 平台在核准清單、
-script 非空副檔名正確、名稱不重複。腳本檔案存在性屬部署器（cron installer）
-的閘，不在載入層——本 kit 內無真實腳本。
+validate() 檢查順序（每條獨立錯誤碼，覆核 12-19 P1-6）：
+bad_name → bad_cron → bad_platform → bad_script（副檔名）→ dead_script
+（腳本檔在 base_dir 下必須存在）。存在性檢查屬載入層而非只靠部署器：
+「副檔名對的鬼腳本」在激活前就必须擋下（12-14 孤兒檔教訓）。
+交付路由目標的存在性屬部署期 L3 routing 配置，見部署閘文件。
 """
 from __future__ import annotations
 
@@ -32,8 +34,10 @@ class Entry:
 
 
 class Registry:
-    def __init__(self, tasks: dict):
+    def __init__(self, tasks: dict, base_dir=None):
         self._tasks = tasks
+        self._base = (pathlib.Path(base_dir) if base_dir is not None
+                      else pathlib.Path(__file__).resolve().parents[1])
 
     def entry(self, name: str) -> Entry:
         if name not in self._tasks:
@@ -55,6 +59,8 @@ class Registry:
             script = cfg.get("script", "")
             if not isinstance(script, str) or not script.endswith((".py", ".sh")):
                 raise RegistryError("bad_script", f"{name}: script={script!r}")
+            if not (self._base / script).exists():
+                raise RegistryError("dead_script", f"{name}: {script} 不存在")
 
     @staticmethod
     def _check_cron(name: str, cron: str) -> None:

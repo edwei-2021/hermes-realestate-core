@@ -11,15 +11,26 @@ def test_no_embedded_caliber_numbers():
     assert bad == []                     # 口徑一律來自 calibers（R8）
 
 def test_registry_rejects_dead_paths():
-    with pytest.raises(RegistryError):
+    with pytest.raises(RegistryError) as err:
         reg_load("tests/fixtures/bad_registry.yaml").validate()
+    assert err.value.code == "bad_platform"      # 精確錯誤碼（覆核 12-19 P1-6）
+
+
+def test_registry_dead_script_precise_code():
+    from realestate.registry import Registry     # 覆核 12-19 P1-6：鬼腳本＝載入層擋
+    reg = Registry({"ghost": {"script": "scripts/missing.py",
+                              "cron": "0 1 * * *", "deliver": "telegram:team"}})
+    with pytest.raises(RegistryError) as err:
+        reg.validate()
+    assert err.value.code == "dead_script"
 
 def test_system_alerts_route_home_only():
     dl = Delivery(load("routing"))
-    assert dl.send("system", None, "x") == "tg_home"
-    assert dl.send("task", "t03", "x") == dl.task_channel("t03")
+    assert dl.send("system", "x") == "tg_home"   # 埠＝send(key, text)（覆核 P0-4）
+    assert dl.send("t03", "x") == dl.task_channel("t03")
+    assert dl.receipts == []                     # 路由查證值≠送達證明
     with pytest.raises(RouteError):
-        dl.send("task", "ghost", "x")
+        dl.send("ghost", "x")
 
 def test_partial_never_reported_as_done():
     from realestate.pipeline import run_task

@@ -40,12 +40,13 @@ class FakeClock:
 import types
 
 class FakeScheduler:
-    """L2 Scheduler 替身（C6）：run_begin 回 'proceed' 或 Yielded(帶 reason)；
-    manual 觸發不受暫停擋（L2/L3 正典語意）。"""
+    """L2 Scheduler 替身（C6）：run_begin 回 'proceed'（准入）或帶 reason 的
+    Yielded 型物件；manual 觸發不受暫停擋（L2/L3 正典語意）。簽名對齊真 L2：
+    run_begin(name, priority=...)。"""
     def __init__(self, paused=False):
         self.paused = paused
-    def run_begin(self, task_id, trigger):
-        if trigger == "manual":
+    def run_begin(self, name, priority="scheduled", **kw):
+        if priority == "manual":
             return "proceed"
         if self.paused:
             return types.SimpleNamespace(reason="paused")
