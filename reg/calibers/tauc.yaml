@@ -1,0 +1,5 @@
+# tauc 法拍日報（司法院；交易別 auction、房屋/土地分離 C9）
+kind: scan
+sources: [court]
+pk_field:
+  court: aid

@@ -1,0 +1,5 @@
+# housedb 回填：游標制、崩潰可续（種子聯集 52 源）
+kind: backfill
+sources: [seed]
+pk_field:
+  seed: pk          # 種子清單列主鍵欄（驗收 fixture 用 pk）

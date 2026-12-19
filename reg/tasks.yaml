@@ -1,0 +1,39 @@
+# 任務註冊表正例（test_twatch_group：load→validate 必過）
+# 正典排程：法拍看門狗 12:30/19:30（Ed 定案）；1114D 09:20；tauc 19:00
+version: 1
+tasks:
+  1108A-shuiyuan:
+    script: scripts/wd_1108a.sh
+    cron: "30 12,19 * * *"
+    deliver: telegram:-1004465846558
+    kind: watchdog
+  1108B-xinsheng:
+    script: scripts/wd_1108b.sh
+    cron: "30 12,19 * * *"
+    deliver: telegram:-1004465846558
+    kind: watchdog
+  1108C-minquan:
+    script: scripts/wd_1108c.sh
+    cron: "30 12,19 * * *"
+    deliver: telegram:-1004465846558
+    kind: watchdog
+  auc5a:
+    script: scripts/wd_auc5a.sh
+    cron: "30 12,19 * * *"
+    deliver: telegram:-1004465846558
+    kind: watchdog
+  1114D-listing:
+    script: scripts/watch_1114d.py
+    cron: "20 9 * * *"
+    deliver: telegram:-1004465846558
+    kind: price_watch
+  tauc-daily:
+    script: scripts/tauc_scan.py
+    cron: "0 19 * * *"
+    deliver: telegram:-1004465846558
+sources:
+  yungqing_sale:  {rate_rps: 0.2, pages_per_day_max: 200, stage: trial}
+  yungyi_sale:    {rate_rps: 0.2, pages_per_day_max: 200, stage: trial}
+  toestate_auc:   {rate_rps: 0.2, pages_per_day_max: 200, stage: trial}
+  treelazy_auc:   {rate_rps: 0.2, pages_per_day_max: 200, stage: trial}
+  jud_api:        {rate_rps: 0.5, pages_per_day_max: 500, stage: prod}

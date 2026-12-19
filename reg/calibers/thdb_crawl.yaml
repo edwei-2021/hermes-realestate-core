@@ -1,0 +1,5 @@
+# housedb 爬蟲腿
+kind: crawl
+sources: ["591"]
+pk_field:
+  "591": id

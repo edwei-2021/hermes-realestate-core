@@ -1,0 +1,12 @@
+# t03a 低單價圈選口徑（數字只准出现在本檔；來源：任務3 RESUME）
+kind: scan
+sources: [591]
+lowball:
+  types: [公寓, 華廈, 電梯大樓, 土地]
+  ratio: 0.5          # 單價 ≤ 中位 × 0.5（含等號）
+  area_min: 15
+  area_max: 60
+  apartment_use: 店面  # 公寓僅店面
+  parking:
+    ratio: 0.25       # 車位總價比＋車位單價「同時」超標才排除（AND）
+    price_max: 300

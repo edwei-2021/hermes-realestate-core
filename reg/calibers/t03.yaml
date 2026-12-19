@@ -1,0 +1,6 @@
+# t03 雙源正常售掃描（591＋信義，Ed 11-19 規則：除 591 必掃信義）
+kind: scan
+sources: ["591", sinyi]
+pk_field:
+  "591": pk
+  sinyi: pk

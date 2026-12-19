@@ -1,0 +1,7 @@
+# 供 test_registry_dead_routes_rejected：Registry.validate() 必拒絕本檔
+tasks:
+  ghost:
+    script: scripts/does_not_exist.py        # 死腳本（12-14 孤兒檔教訓）
+    cron: '0 1 * * *'
+    deliver: nosuchplatform:123              # 平台∕目標不存在
+
