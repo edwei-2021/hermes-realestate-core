@@ -1,0 +1,5 @@
+# 實價登錄 season 掃描（plvr zip 正源，Ed 11-04 池正典；pk＝官方編號）
+kind: scan
+sources: [lvr]
+pk_field:
+  lvr: pk
