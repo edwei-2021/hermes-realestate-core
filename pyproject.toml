@@ -7,7 +7,7 @@ name = "hermes-realestate-core"
 version = "0.1.0"
 description = "房地產域層：L4 抓取鏈＋L5 口徑＋L6 任務實例（YAML 組裝）。SPEC 於 P5/P6 定稿。"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = ["pyyaml>=6"]   # calibers/registry 讀 reg/*.yaml（執行期依賴，CI import check 需）
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]

@@ -1,0 +1,6 @@
+# 雙源出租掃描（591 bff v3 ＋ 信義 rent.xml；Ed 11-19 雙源規則同出售）
+kind: scan
+sources: ["591", sinyi]
+pk_field:
+  "591": pk
+  sinyi: pk

@@ -1,0 +1,6 @@
+# housedb 摘要：一律從池驗證後投遞（12-06 決定）
+kind: digest
+sources: ["591", sinyi]
+pk_field:
+  "591": pk
+  sinyi: pk

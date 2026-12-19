@@ -1,0 +1,11 @@
+# 投遞路由表（紅線：system 只進 TG Home，禁進任務群）
+system: tg_home
+tasks:
+  t03: tg_group
+  t03a: tg_group
+  t05a: tg_group
+  tauc: tg_group
+  t1127a: tg_group
+  thdb_digest: tg_group
+  thdb_backfill: tg_home
+  thdb_crawl: tg_home

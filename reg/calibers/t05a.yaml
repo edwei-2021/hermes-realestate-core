@@ -1,0 +1,9 @@
+# 5A 台北市三區域低單價公寓（口徑正典 v6.1，Ed 定案）
+version: v6.1
+source_of_truth: "~/Task5/data/t5a/RESUME.md"
+lowball:
+  types: [公寓]
+  ratio: 0.5
+  area_min: 15
+  area_max: 60
+  apartment_use: 店面

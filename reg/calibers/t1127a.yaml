@@ -1,0 +1,12 @@
+# 1127A 半徑掃描（中心 12-19 三源驗證通過：OSM/實價/pin 差 <100m）
+# 中心錨定規則（§0）：verify_center(center, sources, max_diff_m=100) 開工前必跑
+center: [25.056948, 121.540387]
+radius_m: 1000
+sale:
+  building_types: [公寓]
+  floors: [2, 4]     # 2～4 樓（含两端）
+  ping_min: 15
+rent_suite:
+  ping_max: 10
+parking:
+  kinds: [機車]
