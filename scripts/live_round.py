@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[1]
+os.environ.setdefault("HERMES_EGRESSD_REPO", str(_ROOT.parent / "hermes-egressd"))
 for p in (_ROOT, _ROOT.parent / "hermes-datacore",
           _ROOT.parent / "hermes-egressd",
           Path.home() / ".hermes/cache/scratch/opscore-pin"):
@@ -64,8 +66,13 @@ class ParserEgress:
         self.port_factory, self.jobs = port_factory, jobs
 
     def fetch(self, name: str, **kw):
-        it = self.jobs[name](self.port_factory(name))
-        return it() if callable(it) else it   # guarded() 回傳工廠 → 這裡才啟動
+        try:
+            it = self.jobs[name](self.port_factory(name))
+        except Exception as e:                     # noqa: BLE001 —— 接線錯誤（KeyError/TypeError…）
+            if getattr(e, "source", None) == name:
+                raise
+            raise AdapterError(name, e) from e     # 補 .source → run_scan 當該源失敗
+        return it() if callable(it) else it
 
 
 def main() -> int:
