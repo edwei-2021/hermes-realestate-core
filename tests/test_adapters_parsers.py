@@ -116,9 +116,17 @@ def _zip_bytes(rows):
 def test_lvr_zip_pk_official_number_and_cap():
     body = ["台北市,房地,中山區中山北路二段22巷6號,52.1,25880000,496737,住宅大樓,00870515,AABBL00001",
             "台北市,房地,中山區中山北路二段22巷6號,60.0,30000000,500000,住宅大樓,00870515,AABBL00002"]
+    en = [""] * 31
+    en[0] = "The villages and towns urban"
+    # 本測試的 CSV 表頭正典列「編號」在第 9 欄（index 8），英文表頭同位
+    en[8] = "serial number"
+    en_head = ",".join(en)              # plvr 真實雙表頭
     port = Port([Resp(content=_zip_bytes(body))])
     rows = list(adapters.rows_lvr_zip(port, season="115S3"))
     assert [r["pk"] for r in rows] == ["115S3:a:AABBL00001", "115S3:a:AABBL00002"]
+    port_en = Port([Resp(content=_zip_bytes([en_head] + body))])
+    rows2 = list(adapters.rows_lvr_zip(port_en, season="115S3"))
+    assert [r["pk"] for r in rows2] == ["115S3:a:AABBL00001", "115S3:a:AABBL00002"]
     assert rows[0]["total_price"] == 25880000.0
     assert rows[0]["dataset"] == "actual_price"
     port2 = Port([Resp(content=_zip_bytes(body))])

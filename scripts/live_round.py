@@ -64,7 +64,8 @@ class ParserEgress:
         self.port_factory, self.jobs = port_factory, jobs
 
     def fetch(self, name: str, **kw):
-        return self.jobs[name](self.port_factory(name))
+        it = self.jobs[name](self.port_factory(name))
+        return it() if callable(it) else it   # guarded() 回傳工廠 → 這裡才啟動
 
 
 def main() -> int:
@@ -72,6 +73,8 @@ def main() -> int:
     ap.add_argument("--db", default="/mnt/d/h-data/datacore")
     ap.add_argument("--round-id", default=f"live-{time.strftime('%Y%m%d')}-1")
     ap.add_argument("--out", default="")
+    ap.add_argument("--tasks", default="t03,trent,tauc,tlvr",
+                    help="逗號分隔任務子集（重跑單源除錯用）")
     a = ap.parse_args()
 
     client = EgressClient(SOCK, default_trace_id=a.round_id)
@@ -105,6 +108,8 @@ def main() -> int:
         "tauc": {"court": jobs["court"]},
         "tlvr": {"lvr": jobs["lvr"]},
     }
+    want = {t.strip() for t in a.tasks.split(",") if t.strip()}
+    task_jobs = {k: v for k, v in task_jobs.items() if k in want}
 
     dc = Datacore(a.db)
     from realestate import calibers

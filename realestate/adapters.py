@@ -178,7 +178,8 @@ def rows_lvr_zip(port, *, season="115S3", city_prefix="a", file="a_lvr_land_a.cs
     n = 0
     for row in csv.DictReader(io.StringIO(raw)):
         no = (row.get("編號") or "").strip()
-        if not no:
+        if not no or no == "serial number":
+            # plvr CSV 雙表頭（中文＋英文列）——英文表頭列不是資料。
             continue
         yield {"pk": f"{season}:{city_prefix}:{no}", "tx_kind": "sale",
                "dataset": "actual_price",
@@ -251,6 +252,9 @@ def _sinyi_card_row(code, txt):
     a = unicodedata.normalize("NFKC", txt)
     toks = [t.strip() for t in a.split("|") if t.strip()]
     city = next((t for t in toks if re.fullmatch(r"[\u4e00-\u9fa5]{2}(?:市|縣)", t)), None)
+    if city is None:
+        city = next((c for c in ("台北市", "新北市", "桃園市", "台中市",
+                                 "台南市", "高雄市") if c in a), None)
     town = next((t for t in toks if re.fullmatch(r"[\u4e00-\u9fa5]{1,4}(?:區|鄉|鎮)", t)), None)
     street = next((t for t in toks if re.search(r"(?:路|街|道|段).{0,12}號", t)), None)
     typ = re.search(CARD_TYPE + r"\d", a) or re.search(CARD_TYPE, a)
