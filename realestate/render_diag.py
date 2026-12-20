@@ -169,4 +169,21 @@ class DiagnosticCollector:
                                   getattr(self, "_raw_dom", None)},
                                  {"kind": "raw_html", "value":
                                   getattr(self, "_raw_html", None)}])
+            self._register_raw(raw)
         return path
+
+    def _register_raw(self, raw: Path) -> None:
+        """U3（Ed 12-20 裁決）：raw 產物登記給七天看門狗；登記失敗不影響
+        渲染（治理是旁路），但吞的必須是 IO 類，邏輯錯照常抛。"""
+        reg = Path(os.environ.get(
+            "RAW_EVIDENCE_REGISTRY",
+            os.path.expanduser("~/.hermes/data/raw_evidence.jsonl")))
+        try:
+            reg.parent.mkdir(parents=True, exist_ok=True)
+            with open(reg, "a", encoding="utf-8") as fp:
+                fp.write(json.dumps(
+                    {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                     "dir": str(self.raw_dir), "artifact": str(raw)},
+                    ensure_ascii=False) + "\n")
+        except OSError:
+            pass
