@@ -1,0 +1,183 @@
+{
+ "ts": 1797739143,
+ "round_id": "stage1-1797739062",
+ "stage": "Q5-1 bounded source sample",
+ "budget_before": {
+  "b591": {
+   "used": 12,
+   "limit": 5000,
+   "breaker_open": false,
+   "violations": 0
+  },
+  "bsinyi": {
+   "used": 36,
+   "limit": 3000,
+   "breaker_open": false,
+   "violations": 1
+  },
+  "b_auct3p": {
+   "used": 14,
+   "limit": 300,
+   "breaker_open": false,
+   "violations": 0
+  },
+  "bgov_open": {
+   "used": 6,
+   "limit": 500,
+   "breaker_open": false,
+   "violations": 0
+  }
+ },
+ "budget_after": {
+  "b591": {
+   "used": 14,
+   "limit": 5000,
+   "breaker_open": false,
+   "violations": 0
+  },
+  "bsinyi": {
+   "used": 43,
+   "limit": 3000,
+   "breaker_open": false,
+   "violations": 1
+  },
+  "b_auct3p": {
+   "used": 15,
+   "limit": 300,
+   "breaker_open": false,
+   "violations": 0
+  },
+  "bgov_open": {
+   "used": 7,
+   "limit": 500,
+   "breaker_open": false,
+   "violations": 0
+  }
+ },
+ "new_violations": {
+  "b591": 0,
+  "bsinyi": 0,
+  "b_auct3p": 0,
+  "bgov_open": 0
+ },
+ "cases": [
+  {
+   "task": "t03",
+   "db": "/home/kevin/.hermes/cache/scratch/stage1-20261220/t03-db",
+   "status": "partial",
+   "sources": [
+    {
+     "source": "591",
+     "rows": 31,
+     "complete": false,
+     "failure": "Capped:capped:出售頁數上限 1（本輪為抽樣，非完整列舉）@591"
+    },
+    {
+     "source": "sinyi",
+     "rows": 0,
+     "complete": false,
+     "failure": "SourceDegraded:degraded:sinyi: 第一頁渲染 0 卡：選擇器失效或受管瀏覽器被站側抵製"
+    }
+   ],
+   "scan_notes": [
+    "source 591 fetch failed → partial（失敗≠缺席，R2）",
+    "source sinyi fetch failed → partial（失敗≠缺席，R2）"
+   ],
+   "status_run": "ok",
+   "elapsed_s": 49.2
+  },
+  {
+   "task": "trent",
+   "db": "/home/kevin/.hermes/cache/scratch/stage1-20261220/trent-db",
+   "status": "partial",
+   "sources": [
+    {
+     "source": "591",
+     "rows": 30,
+     "complete": false,
+     "failure": "Capped:capped:出租頁數上限 1（本輪為抽樣，非完整列舉）@591"
+    },
+    {
+     "source": "sinyi",
+     "rows": 3,
+     "complete": false,
+     "failure": "Capped:capped:租屋詳情限 3 筆（sitemap 全量更多）（本輪為抽樣，非完整列舉）@sinyi"
+    }
+   ],
+   "scan_notes": [
+    "source 591 fetch failed → partial（失敗≠缺席，R2）",
+    "source sinyi fetch failed → partial（失敗≠缺席，R2）"
+   ],
+   "status_run": "ok",
+   "elapsed_s": 16.8
+  },
+  {
+   "task": "tauc",
+   "db": "/home/kevin/.hermes/cache/scratch/stage1-20261220/tauc-db",
+   "status": "partial",
+   "sources": [
+    {
+     "source": "court",
+     "rows": 100,
+     "complete": false,
+     "failure": "Capped:capped:法拍頁數上限 1（本輪為抽樣，非完整列舉）@court"
+    }
+   ],
+   "scan_notes": [
+    "source court fetch failed → partial（失敗≠缺席，R2）"
+   ],
+   "status_run": "ok",
+   "elapsed_s": 7.2
+  },
+  {
+   "task": "tlvr",
+   "db": "/home/kevin/.hermes/cache/scratch/stage1-20261220/tlvr-db",
+   "status": "done",
+   "sources": [
+    {
+     "source": "lvr",
+     "rows": 5803,
+     "complete": true,
+     "failure": null
+    }
+   ],
+   "scan_notes": [],
+   "status_run": "ok",
+   "elapsed_s": 7.1
+  }
+ ],
+ "post_close_settlement": {
+  "ts": 1797739256,
+  "note": "run 結束後 daemon 端併發/未歸還 permit 快照",
+  "buckets": {
+   "b591": {
+    "in_use": 0,
+    "outstanding": [],
+    "daily_used": 14,
+    "violations": 0,
+    "breaker_open": false
+   },
+   "bsinyi": {
+    "in_use": 0,
+    "outstanding": [],
+    "daily_used": 43,
+    "violations": 1,
+    "breaker_open": false
+   },
+   "b_auct3p": {
+    "in_use": 0,
+    "outstanding": [],
+    "daily_used": 15,
+    "violations": 0,
+    "breaker_open": false
+   },
+   "bgov_open": {
+    "in_use": 0,
+    "outstanding": [],
+    "daily_used": 7,
+    "violations": 0,
+    "breaker_open": false
+   }
+  }
+ }
+}
