@@ -5,6 +5,8 @@ on:
 env:
   L1_PIN: "52f39891066b9489c7fb11c8b68cfef00ac42f91"
   L23_PIN: "0134ed2c456fd2e48e1c01b8e6afdb1f12b0a70c"
+  # Replace with the merged L0 diagnostic PR commit before merging L4.
+  L0_DIAG_PIN: "REPLACE_WITH_MERGED_L0_SHA"
 jobs:
   unit:
     # L4 快測（假件注入）；integration/ 不在本作業——依賴缺席即紅，不 silent skip。
@@ -69,13 +71,38 @@ jobs:
       - name: Collected (full)
         run: |
           set -o pipefail
-          python -m pytest tests -q --collect-only 2>&1 | tee collected.log | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"
+          python -m pytest tests -q --ignore=tests/integration/test_render_diag_browser.py --collect-only 2>&1 | tee collected.log | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Integration tests (required L1+L2/L3+expert probes)
         timeout-minutes: 15
         run: |
           set -o pipefail
-          python -m pytest tests -q | tee -a "$GITHUB_STEP_SUMMARY"
+          python -m pytest tests -q --ignore=tests/integration/test_render_diag_browser.py | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Optional X1 X3 gate (labeled separate)
         run: |
           set -o pipefail
           python -m pytest tests/test_x1_x3_adopted.py -q | tee -a "$GITHUB_STEP_SUMMARY"
+  diagnostic-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HERMES_EGRESSD_REPO: "${{ github.workspace }}/_pins/hermes-egressd"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: edwei-2021/hermes-egressd
+          ref: "${{ env.L0_DIAG_PIN }}"
+          path: _pins/hermes-egressd
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install L4 and pinned L0 browser dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]" -e "_pins/hermes-egressd[browser]"
+          python -m playwright install --with-deps chromium
+      - name: Verify pinned L0 and run loopback diagnostic integration
+        run: |
+          test "$(git -C _pins/hermes-egressd rev-parse HEAD)" = "$L0_DIAG_PIN"
+          python -m pytest tests/integration/test_render_diag_browser.py -v --junit-xml=diag-integration.xml
+          python _pins/hermes-egressd/tools/check_diagnostic_junit.py --junit diag-integration.xml --min-tests 1

@@ -18,6 +18,8 @@ import asyncio
 import os
 import sys
 
+from .render_diag import DiagnosticCollector, HTML_EXPRESSION
+
 
 def _unavailable(why: str) -> RuntimeError:
     return RuntimeError(f"browser_egress_unavailable: {why}")
@@ -53,7 +55,8 @@ def _chromium_exe() -> str:
 
 async def _render_one(url: str, *, js: str | None, wait_js: str | None,
                       settle_s: float, timeout_s: float,
-                      user_agent: str | None, executable: str) -> object:
+                      user_agent: str | None, executable: str,
+                      diagnostic_sink: DiagnosticCollector | None = None) -> object:
     (BrowserGate, ManagedBrowser, UnixGovernor, PairingLedger,
      AuthenticatedProxy, SessionRegistry) = _load_sidecar()
     sock = os.environ.get("EGRESSD_SOCK",
@@ -63,34 +66,79 @@ async def _render_one(url: str, *, js: str | None, wait_js: str | None,
     registry = SessionRegistry()
     proxy = AuthenticatedProxy(gov, registry)
     px_port = await proxy.start(port=0)          # loopback only（SPEC §13）
+    mb = None
     try:
         ledger = PairingLedger(gov)
         args = [f"--user-agent={user_agent}"] if user_agent else []
+        kwargs = ({"on_event": diagnostic_sink.offer_nowait}
+                  if diagnostic_sink is not None else {})
         mb = await ManagedBrowser.launch(BrowserGate(ledger), registry, px_port,
-                                         executable=exe, extra_args=args)
-        try:
-            await mb.new_context("l4-render")
-            tid = (await mb.new_page("l4-render"))["targetId"]
-            r = await mb.navigate(tid, url, timeout=timeout_s)
-            if r.get("errorText"):               # 導航失敗＝錯，不吞成空結果
-                raise RuntimeError(f"browser_nav_error: {r['errorText']} for {url}")
-            if wait_js:
-                deadline = asyncio.get_running_loop().time() + 15.0
-                while asyncio.get_running_loop().time() < deadline:
-                    if await mb.evaluate(tid, wait_js):
-                        break
-                    await asyncio.sleep(0.5)
-            await asyncio.sleep(settle_s)
-            return await mb.evaluate(tid, js) if js else None
-        finally:
-            await mb.close()
+                                         executable=exe, extra_args=args, **kwargs)
+        await mb.new_context("l4-render")
+        if diagnostic_sink is not None:
+            diagnostic_sink.bind("l4-render")
+        tid = (await mb.new_page("l4-render"))["targetId"]
+        r = await mb.navigate(tid, url, timeout=timeout_s)
+        if r.get("errorText"):               # 導航失敗＝錯，不吞成空結果
+            raise RuntimeError(f"browser_nav_error: {r['errorText']} for {url}")
+        if wait_js:
+            deadline = asyncio.get_running_loop().time() + 15.0
+            while asyncio.get_running_loop().time() < deadline:
+                if await mb.evaluate(tid, wait_js):
+                    break
+                await asyncio.sleep(0.5)
+        await asyncio.sleep(settle_s)
+        result = await mb.evaluate(tid, js) if js else None
+        if diagnostic_sink is not None:
+            try:
+                diagnostic_sink.record_dom(await mb.evaluate(
+                    tid, diagnostic_sink.dom_expression()))
+            except Exception:
+                # Diagnostics are evidence; a broken probe cannot turn an
+                # otherwise successful governed render into a source failure.
+                diagnostic_sink.fail("dom_probe_failed")
+            if diagnostic_sink.raw_dir is not None:
+                try:
+                    diagnostic_sink.record_html(await mb.evaluate(
+                        tid, HTML_EXPRESSION))
+                except Exception:
+                    diagnostic_sink.fail("raw_html_probe_failed")
+        return result
+    except BaseException as exc:
+        if diagnostic_sink is not None:
+            diagnostic_sink.fail(type(exc).__name__)
+        raise
     finally:
-        await proxy.close()
+        primary_error = sys.exc_info()[1]
+        cleanup_errors = []
+        try:
+            if mb is not None:
+                await mb.close()
+        except BaseException as exc:
+            cleanup_errors.append(exc)
+            if diagnostic_sink is not None:
+                diagnostic_sink.fail("browser_close_failed")
+        try:
+            if diagnostic_sink is not None:
+                diagnostic_sink.flush(
+                    mb.diagnostic_status() if mb is not None else
+                    {"incomplete": True, "launch_failed": True})
+        except BaseException as exc:
+            cleanup_errors.append(exc)
+        try:
+            await proxy.close()
+        except BaseException as exc:
+            cleanup_errors.append(exc)
+        # Preserve the source/navigation failure. A cleanup failure is raised
+        # only when there was no earlier failure to preserve.
+        if primary_error is None and cleanup_errors:
+            raise cleanup_errors[0]
 
 
 def render(url: str, *, js: str | None = None, wait_js: str | None = None,
            settle_s: float = 1.0, timeout_s: float = 45.0,
-           user_agent: str | None = None) -> object:
+           user_agent: str | None = None,
+           diagnostic_sink: DiagnosticCollector | None = None) -> object:
     """同步入口：受管瀏覽器開頁→等渲染→取回 js 表達式結果（JSON 可序列化）。
 
     同步∕非同步混用注意：內部 asyncio.run，不得在已運行的 event loop 中調用
@@ -100,4 +148,5 @@ def render(url: str, *, js: str | None = None, wait_js: str | None = None,
     return asyncio.run(_render_one(url, js=js, wait_js=wait_js,
                                    settle_s=settle_s, timeout_s=timeout_s,
                                    user_agent=user_agent,
-                                   executable=_chromium_exe()))
+                                   executable=_chromium_exe(),
+                                   diagnostic_sink=diagnostic_sink))
