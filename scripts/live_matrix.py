@@ -98,7 +98,7 @@ def m_t03(ctx):
             ctx["port_for"]("591"), regionid=1, price="0_1500",
             max_pages=1, city="台北市")),
         "sinyi": lr.guarded("sinyi", lambda: adapters.rows_sinyi_sale(
-            ctx["port_for"]("sinyi"), city_slug="taipei", zip3="103",
+            ctx["port_for"]("sinyi"), city_slug="Taipei-city", zip3="103",
             max_pages=1)),
     }
     return _scan_task(ctx, "t03", jobs)
@@ -132,7 +132,7 @@ def m_browser_managed(ctx):
 
     12-20 實測：sinyi 對本機軟封鎖（TCP 收但不回包）→ 允許換源完成治理驗證，
     封鎖事實記為觀察，不掩蓋。"""
-    targets = [("bsinyi", "https://www.sinyi.com.tw/buy/list/taipei/103-zip"),
+    targets = [("bsinyi", "https://www.sinyi.com.tw/buy/list/Taipei-city/103-zip"),
                ("b591", "https://buy.591.com.tw/buy/house?regionId=1")]
     last = None
     for bucket, url in targets:

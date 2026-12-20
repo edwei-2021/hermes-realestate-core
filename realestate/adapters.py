@@ -338,8 +338,11 @@ def _sinyi_card_row(code, txt):
             "url": f"https://www.sinyi.com.tw/buy/house/{code}"}
 
 
-def rows_sinyi_sale(port, *, city_slug="taipei", zip3="103", max_pages=1):
+def rows_sinyi_sale(port, *, city_slug="Taipei-city", zip3="103", max_pages=1):
     """buy/list JS 殼 → L0 受管瀏覽器渲染（政策紀律 1：禁止裸 launch 直連）。
+
+    URL slug 正典 12-20 修：站方列表改採 `Taipei-city` 格式（Q1 trace 實測
+    舊 slug `taipei` 主文件 404→0 卡；新 slug 渲染 18 卡，docs Q1 覆核）。
 
     port 不用——渲染出口走 sidecar 代理（同桶∕同熔斷∕同每日額度），
     非 EgressdPort。受管瀏覽器不可用 → RuntimeError → 源隔離，
