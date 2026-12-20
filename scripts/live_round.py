@@ -99,7 +99,7 @@ def main() -> int:
         "591_rent": lambda p: guarded("591", lambda: adapters.rows_rent_591(
             p, regionid=1, max_pages=3)),
         "sinyi_sale": lambda p: guarded("sinyi", lambda: adapters.rows_sinyi_sale(
-            p, city_slug="taipei", zip3="103", max_pages=1)),
+            p, city_slug="Taipei-city", zip3="103", max_pages=1)),
         "sinyi_rent": lambda p: guarded("sinyi", lambda: adapters.rows_sinyi_rent(
             p, limit=8)),
         "court": lambda p: guarded("court", lambda: adapters.rows_court_toestate(

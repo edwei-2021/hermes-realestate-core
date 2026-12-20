@@ -154,6 +154,23 @@ def test_managed_browser_fail_closed(monkeypatch):
     from realestate import managed_browser as mbmod
     monkeypatch.delenv("HERMES_EGRESSD_REPO", raising=False)
     with pytest.raises(RuntimeError, match="browser_egress_unavailable"):
-        mbmod.render("https://www.sinyi.com.tw/buy/list/taipei/103-zip")
+        mbmod.render("https://www.sinyi.com.tw/buy/list/Taipei-city/103-zip")
     with pytest.raises(RuntimeError, match="browser_egress_unavailable"):
         list(adapters.rows_sinyi_sale(None))
+
+
+def test_sinyi_sale_canonical_slug(monkeypatch):
+    """Q1 正典閘（12-20）：列表 URL 必用站方新 slug `Taipei-city`。
+    舊 slug `taipei` 主文件 404→0 卡（真站 trace 實測，docs Q1 覆核）。"""
+    from realestate import managed_browser as mbmod
+    seen = {}
+
+    def fake_render(url, **kw):
+        seen["url"] = url
+        return '[["C001", "测试建坪10坪"]]'
+
+    monkeypatch.setattr(mbmod, "render", fake_render)
+    with pytest.raises(adapters.Capped):      # max_pages=1 → 頁上限語義
+        list(adapters.rows_sinyi_sale(None, zip3="103"))
+    assert seen["url"] == ("https://www.sinyi.com.tw/buy/list/"
+                           "Taipei-city/103-zip")
