@@ -71,6 +71,29 @@ class CollectorTests(unittest.TestCase):
             self.assertLessEqual(len(raw_html["fragment"].encode()), 65536)
             self.assertTrue(raw_html["truncated"])
 
+    def test_raw_flush_registers_for_seven_day_watch(self):
+        # U3（Ed 12-20 裁決）：raw 產物必須登記，供開機看門狗追蹤七日未用。
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            reg = Path(tmp) / "reg" / "raw_evidence.jsonl"
+            with patch.dict(os.environ, {"RAW_EVIDENCE_REGISTRY": str(reg)}):
+                c = DiagnosticCollector(Path(tmp) / "diag", selector=".card",
+                                        raw_dir=Path(tmp) / "raw")
+                c.bind("l4-render")
+                c.record_dom({"selector_hits": 0, "script_count": 0,
+                              "candidates": []})
+                c.flush({"incomplete": False})
+                row = json.loads(reg.read_text().splitlines()[0])
+                self.assertEqual(row["dir"], str(Path(tmp) / "raw"))
+                self.assertTrue(Path(row["artifact"]).is_file())
+                # 非 raw 模式不得登記。
+                c2 = DiagnosticCollector(Path(tmp) / "diag2", selector=".c")
+                c2.bind("l4-render")
+                c2.record_dom({"selector_hits": 0, "script_count": 0,
+                               "candidates": []})
+                c2.flush({"incomplete": False})
+                self.assertEqual(len(reg.read_text().splitlines()), 1)
+
     def test_navigation_failure_closes_and_flushes(self):
         class AnyArg:
             def __init__(self, *args, **kwargs): pass
