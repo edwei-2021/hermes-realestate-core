@@ -63,27 +63,28 @@ async def _render_one(url: str, *, js: str | None, wait_js: str | None,
     registry = SessionRegistry()
     proxy = AuthenticatedProxy(gov, registry)
     px_port = await proxy.start(port=0)          # loopback only（SPEC §13）
-    ledger = PairingLedger(gov)
-    args = [f"--user-agent={user_agent}"] if user_agent else []
-    mb = await ManagedBrowser.launch(BrowserGate(ledger), registry, px_port,
-                                     executable=exe, extra_args=args)
     try:
-        await mb.new_context("l4-render")
-        tid = (await mb.new_page("l4-render"))["targetId"]
-        r = await mb.navigate(tid, url, timeout=timeout_s)
-        if r.get("errorText"):                   # 導航失敗＝錯，不吞成空結果
-            raise RuntimeError(f"browser_nav_error: {r['errorText']} for {url}")
-        if wait_js:                              # 輪詢等渲染完成；逾時＝空頁路徑
-            deadline = asyncio.get_running_loop().time() + 15.0
-            while asyncio.get_running_loop().time() < deadline:
-                if await mb.evaluate(tid, wait_js):
-                    break
-                await asyncio.sleep(0.5)
-        await asyncio.sleep(settle_s)
-        return await mb.evaluate(tid, js) if js else None
+        ledger = PairingLedger(gov)
+        args = [f"--user-agent={user_agent}"] if user_agent else []
+        mb = await ManagedBrowser.launch(BrowserGate(ledger), registry, px_port,
+                                         executable=exe, extra_args=args)
+        try:
+            await mb.new_context("l4-render")
+            tid = (await mb.new_page("l4-render"))["targetId"]
+            r = await mb.navigate(tid, url, timeout=timeout_s)
+            if r.get("errorText"):               # 導航失敗＝錯，不吞成空結果
+                raise RuntimeError(f"browser_nav_error: {r['errorText']} for {url}")
+            if wait_js:
+                deadline = asyncio.get_running_loop().time() + 15.0
+                while asyncio.get_running_loop().time() < deadline:
+                    if await mb.evaluate(tid, wait_js):
+                        break
+                    await asyncio.sleep(0.5)
+            await asyncio.sleep(settle_s)
+            return await mb.evaluate(tid, js) if js else None
+        finally:
+            await mb.close()
     finally:
-        # 紀律 3：close 就地結算在途請求（12-20 實測：未收尾→violations 誤記）
-        await mb.close()
         await proxy.close()
 
 

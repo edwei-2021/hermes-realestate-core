@@ -19,6 +19,7 @@ import time
 import unicodedata
 import zipfile
 from urllib.parse import unquote, quote
+from xml.etree import ElementTree
 
 UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/129.0 Safari/537.36")
@@ -47,6 +48,30 @@ class SourceDegraded(Exception):
         super().__init__(f"{source}: {why}")
 
 
+def _bff_page(response, field: str) -> tuple[list, int]:
+    """A successful HTTP status alone cannot prove a complete 591 snapshot."""
+    try:
+        payload = response.json()
+    except (TypeError, ValueError) as exc:
+        raise SourceDegraded("591", f"invalid {field} JSON: {exc}") from exc
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, dict) or field not in data or "total" not in data:
+        raise SourceDegraded("591", f"missing {field}/total in BFF response")
+    rows = data[field]
+    raw_total = data["total"]
+    if type(raw_total) is int:
+        total = raw_total
+    elif isinstance(raw_total, str) and raw_total.isdecimal():
+        total = int(raw_total)
+    else:
+        raise SourceDegraded("591", "invalid BFF total")
+    if (not isinstance(rows, list) or total < 0 or
+            (total == 0 and rows) or
+            not all(isinstance(row, dict) for row in rows)):
+        raise SourceDegraded("591", f"invalid {field}/total shape")
+    return rows, total
+
+
 def _num(s):
     if s is None:
         return None
@@ -66,16 +91,18 @@ def rows_sale_591(port, *, regionid: int, price="0_1500", max_pages=3, city=""):
                              "price": price, "firstRow": off, "shType": "list",
                              "sort": 1},
                      headers={**H591, "Referer": "https://sale.591.com.tw/"})
-        d = r.json().get("data") or {}
-        lst = d.get("house_list") or []
-        total = int(d.get("total") or 0)
+        lst, total = _bff_page(r, "house_list")
         if not lst:
-            break
+            if total == 0:
+                return                         # Explicit, validated empty set.
+            raise SourceDegraded("591", f"empty sale page before total={total}")
         for t in lst:
             if t.get("type") != "2":
                 continue                       # 只留中古屋（正典規則）
             hid = t.get("houseid")
-            if not hid or hid in seen:
+            if hid is None or hid == "":
+                raise SourceDegraded("591", "sale row missing houseid")
+            if hid in seen:
                 continue
             seen.add(hid)
             yield {"pk": str(hid), "tx_kind": "sale",
@@ -108,14 +135,16 @@ def rows_rent_591(port, *, regionid: int, max_pages=3):
                              "firstRow": 30 * (page - 1), "page": page,
                              "shType": "list", "sort": 1},
                      headers={**H591, "Referer": "https://rent.591.com.tw/"})
-        d = r.json().get("data") or {}
-        items = d.get("items") or []
-        total = int(d.get("total") or 0)
+        items, total = _bff_page(r, "items")
         if not items:
-            break
+            if total == 0:
+                return
+            raise SourceDegraded("591", f"empty rent page before total={total}")
         for t in items:
             hid = t.get("id")
-            if not hid or hid in seen:
+            if hid is None or hid == "":
+                raise SourceDegraded("591", "rent row missing id")
+            if hid in seen:
                 continue
             seen.add(hid)
             price = _num(t.get("price"))
@@ -141,8 +170,11 @@ def rows_court_toestate(port, *, city="台北市", max_pages=1):
         url = f"https://toestate.tw/foreclosures?city={quote(city)}" + \
               (f"&page={page}" if page > 1 else "")
         r = port.get(url, headers={"User-Agent": UA})
+        table = re.search(r"<tbody\b[^>]*>(.*?)</tbody\s*>", r.text, re.S | re.I)
+        if table is None:
+            raise SourceDegraded("court", f"page {page} missing foreclosure table")
         got = 0
-        for block in re.findall(r"<tr>(.*?)</tr>", r.text, re.S):
+        for block in re.findall(r"<tr\b[^>]*>(.*?)</tr\s*>", table.group(1), re.S | re.I):
             m = re.search(r"/foreclosures/lot\?key=([^\"']+)", block)
             if not m:
                 continue
@@ -170,7 +202,9 @@ def rows_court_toestate(port, *, city="台北市", max_pages=1):
                    "url": f"https://toestate.tw/foreclosures/lot?key={m.group(1)}"}
             got += 1
         if not got:
-            break
+            if re.search(r"查無資料|尚無資料|無資料|沒有資料|no\s+results", table.group(1), re.I):
+                return
+            raise SourceDegraded("court", f"page {page} has no parseable lot link")
         time.sleep(PAUSE)
     raise Capped("court", f"法拍頁數上限 {max_pages}")
 
@@ -182,13 +216,24 @@ def rows_lvr_zip(port, *, season="115S3", city_prefix="a", file="a_lvr_land_a.cs
     url = ("https://plvr.land.moi.gov.tw/DownloadSeason"
            f"?season={season}&type=zip&fileName=lvr_landcsv.zip")
     r = port.get(url, headers={"User-Agent": UA}, timeout_s=180.0)
-    z = zipfile.ZipFile(io.BytesIO(r.content))
-    raw = z.read(file).decode("utf-8-sig", "replace")
+    try:
+        with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+            raw = z.read(file).decode("utf-8-sig")
+    except (zipfile.BadZipFile, KeyError, UnicodeError) as exc:
+        raise SourceDegraded("lvr", f"invalid season archive: {exc}") from exc
+    reader = csv.DictReader(io.StringIO(raw))
+    required = {"編號", "鄉鎮市區", "交易標的"}
+    if not reader.fieldnames or not required.issubset(reader.fieldnames):
+        raise SourceDegraded("lvr", f"missing season CSV columns: {sorted(required)}")
     n = 0
-    for row in csv.DictReader(io.StringIO(raw)):
+    for row in reader:
         no = (row.get("編號") or "").strip()
-        if not no or no == "serial number":
+        if no == "serial number":
             # plvr CSV 雙表頭（中文＋英文列）——英文表頭列不是資料。
+            continue
+        if not no:
+            if any(str(value or "").strip() for value in row.values()):
+                raise SourceDegraded("lvr", "nonempty CSV row missing 編號")
             continue
         yield {"pk": f"{season}:{city_prefix}:{no}", "tx_kind": "sale",
                "dataset": "actual_price",
@@ -212,20 +257,32 @@ RENT_DETAIL = None  # 延後綁定，見函式內正典 regex
 def rows_sinyi_rent(port, *, limit=8):
     """rent.xml sitemap（全站正源）→ 詳情 SSR。cap=limit 詳情（本輪抽樣）。"""
     r = port.get("https://www.sinyi.com.tw/rent.xml", headers={"User-Agent": UA})
-    codes = list(dict.fromkeys(re.findall(r"rent/houseno/([A-Z0-9]+)", r.text)))
+    try:
+        root = ElementTree.fromstring(r.text)
+    except ElementTree.ParseError as exc:
+        raise SourceDegraded("sinyi", f"rent sitemap is not XML: {exc}") from exc
+    if root.tag.rsplit("}", 1)[-1] != "urlset":
+        raise SourceDegraded("sinyi", "rent sitemap is not a urlset")
+    locs = [(el.text or "") for el in root.iter()
+            if el.tag.rsplit("}", 1)[-1] == "loc"]
+    codes = list(dict.fromkeys(
+        code for loc in locs
+        for code in re.findall(r"rent/houseno/([A-Z0-9]+)", loc)))
+    if not codes:
+        raise SourceDegraded("sinyi", "rent sitemap has no detail links")
     n = 0
-    for code in codes:
+    for index, code in enumerate(codes):
         try:
             d = port.get(f"https://www.sinyi.com.tw/rent/houseno/{code}",
                          headers={"User-Agent": UA}, timeout_s=25.0).text
-        except Exception:                      # noqa: BLE001 —— 單筆詳情失敗跳過
-            continue
+        except Exception as exc:                  # noqa: BLE001 —— 缺一筆就不完整
+            raise SourceDegraded("sinyi", f"rent detail {code} failed: {exc}") from exc
         m = re.search(r"<title>([^<]*)</title>", d)
         title = (m.group(1) if m else "").strip()
         mc = re.match(r"(台北市|新北市|桃園市|台中市|台南市|高雄市)"
                       r"([一-龥]{1,4}[區市鄉鎮])", title)
         if not mc:
-            continue
+            raise SourceDegraded("sinyi", f"rent detail {code} lacks expected title")
         mp = re.search(r"租金([\d,，]+)", title) or re.search(r"([\d,]{2,})\s*元/月", d)
         mp2 = re.search(r"坪數[：:]\s*([\d.]+)\s*坪", d)
         yield {"pk": code, "tx_kind": "rent", "source": "sinyi",
@@ -235,7 +292,9 @@ def rows_sinyi_rent(port, *, limit=8):
                "url": f"https://www.sinyi.com.tw/rent/houseno/{code}"}
         n += 1
         if n >= limit:
-            raise Capped("sinyi", f"租屋詳情限 {limit} 筆（sitemap 全量更多）")
+            if index < len(codes) - 1:
+                raise Capped("sinyi", f"租屋詳情限 {limit} 筆（sitemap 全量更多）")
+            return
         time.sleep(PAUSE)
 
 

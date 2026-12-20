@@ -186,15 +186,16 @@ def m_http_404_is_error(ctx):
 
 
 def m_empty_is_honest(ctx):
-    """不可能價帶＝合法空：rows=0 不拋「錯」（cap 耗盡拋 Capped 屬設計語义）。"""
-    from realestate.adapters import Capped
-    try:
-        rows = list(adapters.rows_sale_591(ctx["port_for"]("591"), regionid=1,
-                                           price="99999_99999", max_pages=1,
-                                           city="台北市"))
-        return [f"rows={len(rows)}（合法空，乾淨收尾）"]
-    except Capped as e:
-        return [f"rows=0＋如預期 Capped（{e}）：空∕cap 皆非「錯」"]
+    """Only a validated total=0 and empty list proves a complete empty result.
+
+    A cap, even with zero emitted rows, cannot authorize full-round absence.
+    """
+    rows = list(adapters.rows_sale_591(ctx["port_for"]("591"), regionid=1,
+                                       price="99999_99999", max_pages=1,
+                                       city="台北市"))
+    if rows:
+        raise AssertionError(f"expected empty price band, got {len(rows)} rows")
+    return ["validated total=0 and rows=0 (complete empty)"]
 
 
 # ---------------------------------------------------------------- 源拓撲探測
