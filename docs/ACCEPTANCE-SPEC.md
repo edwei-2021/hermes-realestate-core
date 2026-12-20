@@ -20,3 +20,6 @@ v0.2（依外部核心覆核 C1–C10）：池拓撲∕complete 語意∕envelop
 ## 底層邊界與真依賴測試法則
 限流/permit/breaker=L0；池∕revision∕full_round=L1；受理∕讓路=L2；路由∕投遞=L3。
 **fake 僅用於純 L4 行為**；凡涉 **池拓撲∕envelope∕full_round∕冪等∕freshness（C1∕C2∕C4∕C7）之測，必打真 L1 pin**（`test_absence_scope_real_l1.py`）；受理∕投遞關鍵路徑至少一小片真 L2/L3 整合切片。
+
+## 可選上層診斷（另依 `SPEC-REQ-upper-diagnostics` 修訂版實作）
+診斷由 L4 任務實例手動啟動，資料只經既有 L0 受管出口；沒有診斷請求時，治理與渲染命令序列不增加。L0 只轉交通用事件，不存頁面內容；L4 收集器有明確事件／位元組上限，overflow 或事件啟用失敗須標記證據不完整。預設輸出經遮罩；個案如需原始 HTML、origin headers 或 origin cookies，須使用獨立受限的上層證據儲存及明示的擷取能力。禁止將 L0 代理憑證寫入任何上層產物。這不變更 L1 schema，亦不把診斷流量當作完整來源快照。
