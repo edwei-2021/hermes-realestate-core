@@ -6,7 +6,7 @@ env:
   L1_PIN: "52f39891066b9489c7fb11c8b68cfef00ac42f91"
   L23_PIN: "0134ed2c456fd2e48e1c01b8e6afdb1f12b0a70c"
   # Replace with the merged L0 diagnostic PR commit before merging L4.
-  L0_DIAG_PIN: "REPLACE_WITH_MERGED_L0_SHA"
+  L0_DIAG_PIN: "04ffbb0b7df8f1d0642691f04b4e66b7750e16d4"
 jobs:
   unit:
     # L4 快測（假件注入）；integration/ 不在本作業——依賴缺席即紅，不 silent skip。
