@@ -39,7 +39,14 @@ class _Port:
     def __init__(self, pages):
         self.pages = pages
     def get(self, url, **kw):
-        return self.pages[url.split("/")[-1].split(".")[0]]
+        v = self.pages[url.split("/")[-1].split(".")[0]]
+        if isinstance(v, Exception):
+            raise v
+        return v
+
+
+class _Http404(Exception):
+    code = "http_404"
 
 
 SPEC_STREAK = {"name": "1114d", "targets": ["21123431"],
@@ -80,11 +87,13 @@ def test_probe_detail_parse():
         "21099548": _Resp("查無資料 物件不存在"),
         "99999999": _Resp('<div id="itemProp">已售出</div>'),
         "88888888": _Resp("<html>無價欄</html>"),
+        "77777777": _Http404(),      # 591 改版（12-21 實證）：下架物件回 404
     })
     assert adapters.probe_591_detail(ok, "21123431") == {"state": "ONSALE", "price": 1500}
     assert adapters.probe_591_detail(ok, "21099548")["state"] == "GONE"
     assert adapters.probe_591_detail(ok, "99999999")["state"] == "SOLD"
     assert adapters.probe_591_detail(ok, "88888888")["state"] == "NOPRICE"
+    assert adapters.probe_591_detail(ok, "77777777") == {"state": "GONE", "price": None}
 
 
 def test_task_yaml_assembles():
