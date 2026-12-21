@@ -368,3 +368,26 @@ def rows_sinyi_sale(port, *, city_slug="Taipei-city", zip3="103", max_pages=1):
         if not rows:
             break
     raise Capped("sinyi", f"出售清單頁上限 {max_pages}（zip {zip3}）")
+
+
+# ---------------------------------------------------------------- 591 詳情頁探測
+def probe_591_detail(port, hid: str) -> dict:
+    """掛牌詳情頁探測（舊鏈 watch_1114d 解析紀律收編，12-21 P7）。
+
+    回 {state: ONSALE|SOLD|GONE|NOPRICE, price(萬|None)}。
+    抓取∕HTTP 失敗由 port raise FetchError——探測層不偽造成功（誠實原則）；
+    「假下架」紀律（單班 GONE 不宣告）屬狀態機，在 L2 watch 引擎
+    （confirm_streak），不在解析層。
+    """
+    r = port.get(f"https://sale.591.com.tw/home/house/detail/2/{hid}.html",
+                 headers={"User-Agent": UA})
+    h = r.text
+    if "物件不存在" in h:
+        return {"state": "GONE", "price": None}
+    m = re.search(r'"price"\s*:\s*(\d{6,})', h)
+    price = int(m.group(1)) // 10000 if m else None
+    i = h.find("itemProp")
+    blob = re.sub(r"<[^>]+>", " ", h[i:i + 4000]) if i > 0 else ""
+    sold = ("已售出" in h) or ("成交" in blob)
+    state = "SOLD" if sold and not price else ("ONSALE" if price else "NOPRICE")
+    return {"state": state, "price": price}
