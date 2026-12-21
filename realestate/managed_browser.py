@@ -70,8 +70,13 @@ async def _render_one(url: str, *, js: str | None, wait_js: str | None,
     try:
         ledger = PairingLedger(gov)
         args = [f"--user-agent={user_agent}"] if user_agent else []
-        kwargs = ({"on_event": diagnostic_sink.offer_nowait}
-                  if diagnostic_sink is not None else {})
+        kwargs: dict = ({"on_event": diagnostic_sink.offer_nowait}
+                        if diagnostic_sink is not None else {})
+        # G2′ 頁次灰度（Ed 12-21）：EGRESSD_PAGE_UNIT=1 → sidecar 以頁次模式跑。
+        # 計價閘門的正典在 L0（桶 unit: page）；此位只是客戶端表態——未表態時
+        # 桶即便切了頁次，sidecar 仍按逐請求領證（R3 雙閘，探測實證 phases 空）。
+        if os.environ.get("EGRESSD_PAGE_UNIT") == "1":
+            kwargs["page_unit"] = True
         mb = await ManagedBrowser.launch(BrowserGate(ledger), registry, px_port,
                                          executable=exe, extra_args=args, **kwargs)
         await mb.new_context("l4-render")
