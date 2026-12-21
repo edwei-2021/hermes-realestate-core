@@ -1,0 +1,14 @@
+# 任務 1114D（requirements/07）：591 兩筆春暉新世界掛牌看價，止於賣出。
+# 一任務一 YAML（§3.7）：只做組裝，零數字邏輯；狀態機參數在 watch 引擎口徑。
+task: 1114d
+name: 1114D
+fetch: [probe_591_detail]              # L4 adapters
+watch:
+  targets: ["21123431", "21099548"]    # 永久識別號（591 完整掛牌代碼，Ed 11-07）
+  only: [state, price]                 # 變更比對欄位（requirements/07：價格∕狀態）
+  terminal_states: [SOLD]              # 成交/已售出 → 待人工確認才停追（Ed 規則）
+  confirm_streak: {GONE: 2}            # 假下架紀律：連續兩班「物件不存在」才宣告（舊鏈正典）
+  delist_is_sold: false                # 下架 ≠ 賣出，仍追
+deliver: {intent: alert, target: tg-realestate}   # TG 房地產群（12 號檔路由）
+schedule: {cron: "20 9 * * *", priority: schedule}  # 舊軌同點 09:20
+buckets: [b591]                        # L0：與 housedb 同站同桶（requirements/07）

@@ -368,3 +368,32 @@ def rows_sinyi_sale(port, *, city_slug="Taipei-city", zip3="103", max_pages=1):
         if not rows:
             break
     raise Capped("sinyi", f"出售清單頁上限 {max_pages}（zip {zip3}）")
+
+
+# ---------------------------------------------------------------- 591 詳情頁探測
+def probe_591_detail(port, hid: str) -> dict:
+    """掛牌詳情頁探測（舊鏈 watch_1114d 解析紀律收編，12-21 P7）。
+
+    回 {state: ONSALE|SOLD|GONE|NOPRICE, price(萬|None)}。
+    591 改版（12-21 實證）：已下架物件詳情頁直接回 HTTP 404（舊為「物件不存在」
+    頁），在政策下 404＝掛牌不在册＝GONE；其餘 HTTP∕抓取失敗由 port raise
+    FetchError——探測層不偽造成功（誠實原則）；「假下架」紀律（單班不宣告）
+    屬狀態機，在 L2 watch 引擎（confirm_streak），不在解析層。
+    """
+    url = f"https://sale.591.com.tw/home/house/detail/2/{hid}.html"
+    try:
+        r = port.get(url, headers={"User-Agent": UA})
+    except Exception as e:                      # duck-typing：port 異常帶 .code
+        if getattr(e, "code", None) == "http_404":
+            return {"state": "GONE", "price": None}
+        raise
+    h = r.text
+    if "物件不存在" in h:
+        return {"state": "GONE", "price": None}
+    m = re.search(r'"price"\s*:\s*(\d{6,})', h)
+    price = int(m.group(1)) // 10000 if m else None
+    i = h.find("itemProp")
+    blob = re.sub(r"<[^>]+>", " ", h[i:i + 4000]) if i > 0 else ""
+    sold = ("已售出" in h) or ("成交" in blob)
+    state = "SOLD" if sold and not price else ("ONSALE" if price else "NOPRICE")
+    return {"state": state, "price": price}

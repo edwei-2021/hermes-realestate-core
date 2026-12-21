@@ -30,7 +30,11 @@ class Watchdog:
         self.terminal = set(spec.get("terminal_states") or [])
         self.delist_is_sold = bool(spec.get("delist_is_sold", False))
         self.first_obs_terminal_confirm = bool(spec.get("first_obs_terminal_confirm", True))
+        # confirm_streak：疑似假訊號狀態（如掛牌頁「物件不存在」）須連續 N 觀
+        # 測才成立——中間班靜默記錄（假下架紀律：單班不宣告）；換態即重計。
+        self.confirm_streak = {k: int(v) for k, v in (spec.get("confirm_streak") or {}).items()}
         self._state: dict = {}
+        self._streak: dict = {}
         self._queue: list[Alert] = []
         self.pending_confirm: set = set()
         self.stopped: set = set()
@@ -53,11 +57,30 @@ class Watchdog:
             if target not in self.targets or target in self.stopped:
                 continue
             tracked, state = self._normalize(value)
+            name = self.spec.get("name", "")
+            need = self.confirm_streak.get(state)
+            if need:
+                n = self._streak.get(target, 0) + 1
+                self._streak[target] = n
+                if n < need:
+                    # 中間班：記錄但不播（假下架紀律），也不進首觀終態分支
+                    self._state[target] = tracked
+                    continue
+                if n == need:
+                    a = Alert(target, f"{name} {target}: {state} 連續 {n} 班"
+                                      f"（覆核成立，待人工確認）")
+                    alerts.append(a)
+                    self._queue.append(a)
+                    self.pending_confirm.add(target)
+                    self._state[target] = tracked
+                    continue
+            else:
+                self._streak.pop(target, None)
             prev = self._state.get(target)
             if prev is None:
                 self._state[target] = tracked
                 if state in self.terminal and self.first_obs_terminal_confirm:
-                    a = Alert(target, f"{self.spec.get('name', '')} {target}: 首見終態 {state}（待人工確認）")
+                    a = Alert(target, f"{name} {target}: 首見終態 {state}（待人工確認）")
                     alerts.append(a)
                     self._queue.append(a)
                     self.pending_confirm.add(target)
