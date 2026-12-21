@@ -77,6 +77,11 @@ async def _render_one(url: str, *, js: str | None, wait_js: str | None,
         # 桶即便切了頁次，sidecar 仍按逐請求領證（R3 雙閘，探測實證 phases 空）。
         if os.environ.get("EGRESSD_PAGE_UNIT") == "1":
             kwargs["page_unit"] = True
+        # 子資源攔除（Ed 12-21 准）：EGRESSD_BLOCK_MEDIA=1 → 圖片/字型/影音
+        # 在攔截最前段就地拒絕，不出門、不領證、不計費。資料抽取不需要圖；
+        # 順帶把灰度殘留的 child 槽 deny 歸零。預設未表態＝行為逐位元組不變。
+        if os.environ.get("EGRESSD_BLOCK_MEDIA") == "1":
+            kwargs["block_resource_types"] = ("Image", "Font", "Media")
         mb = await ManagedBrowser.launch(BrowserGate(ledger), registry, px_port,
                                          executable=exe, extra_args=args, **kwargs)
         await mb.new_context("l4-render")
