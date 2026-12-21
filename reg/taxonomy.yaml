@@ -1,0 +1,31 @@
+# L5 taxonomy（REBUILD-PLAN §3.6）：受控詞彙＋各站映射＋覆核規則參數。
+# 覆核正典：建物形態欄不可採信 → 樓層＋格局反推（14 件透天 6 件誤標教訓）。
+# 覆核保守律：只報「declared 與證據矛盾」，缺證據不下判斷、不自動改標。
+version: 1
+forms:
+  - elevator_building   # 電梯大樓
+  - flash               # 華廈
+  - apartment           # 公寓（無電梯）
+  - townhouse           # 透天
+  - suite               # 套房
+  - parking             # 車位
+  - land                # 土地
+synonyms:               # 各站原始值 → 受控詞（L4 adapter 送原始值进来）
+  電梯大樓: elevator_building
+  公寓: apartment
+  透天: townhouse
+  透天厝: townhouse
+  華廈: flash
+  套房: suite
+  車位: parking
+  土地: land
+  建地: land
+review:
+  townhouse_max_floors: 5     # 透天自成一棟：超過即與 declared 矛盾
+  apartment_floor_min: 2      # 公寓=2-4 樓（含两端；任務口徑，11-03）
+  apartment_floor_max: 4
+  # declared→矛盾條件（滿足任一即 suspect）：
+  #   apartment: has_elevator==True 或 floors>apartment_floor_max
+  #   townhouse: floors>townhouse_max_floors
+  #   elevator_building/flash: has_elevator==False 且 floors<=apartment_floor_max
+  #   apartment: is_whole_building==True（整棟出售→應為透天族）

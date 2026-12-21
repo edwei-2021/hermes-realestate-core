@@ -1,0 +1,7 @@
+# same_item_v2 口徑（REBUILD-PLAN §3.6 同件判定器：座標錨＋屬性閘＋dHash≤6）
+# 座標閘 30m＝初始值（同址語意：同一建築物的定位散布），待 Ed 以實例校正；
+# dHash 6＝正典（§3.6 明文）。參數只准在本檔。
+version: 1
+anchor_m: 30
+area_rel_tol: 0.10        # 坪數相對差 ≤10%（同件容差）
+hash_max_hamming: 6
