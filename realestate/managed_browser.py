@@ -114,6 +114,13 @@ async def _render_one(url: str, *, js: str | None, wait_js: str | None,
         try:
             if mb is not None:
                 await mb.close()
+                # A failed page close is logged by L0 and returned as transport
+                # status. Do not publish a scan as complete with unresolved
+                # page accounting, even when DOM extraction succeeded.
+                if (primary_error is None
+                        and mb.diagnostic_status().get("page_degraded")):
+                    cleanup_errors.append(RuntimeError(
+                        "browser_page_accounting_degraded"))
         except BaseException as exc:
             cleanup_errors.append(exc)
             if diagnostic_sink is not None:
