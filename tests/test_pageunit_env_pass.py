@@ -38,7 +38,7 @@ def _fake_sidecar(captured):
             lambda: object())
 
 
-def _run(monkeypatch, env_value):
+def _run(monkeypatch, env_value, block_env=None):
     captured = {}
     monkeypatch.setattr(managed_browser, "_load_sidecar",
                         lambda: _fake_sidecar(captured))
@@ -46,6 +46,10 @@ def _run(monkeypatch, env_value):
         monkeypatch.delenv("EGRESSD_PAGE_UNIT", raising=False)
     else:
         monkeypatch.setenv("EGRESSD_PAGE_UNIT", env_value)
+    if block_env is None:
+        monkeypatch.delenv("EGRESSD_BLOCK_MEDIA", raising=False)
+    else:
+        monkeypatch.setenv("EGRESSD_BLOCK_MEDIA", block_env)
     try:
         asyncio.run(managed_browser._render_one(
             "https://example.test", js=None, wait_js=None,
@@ -62,3 +66,14 @@ def test_page_unit_env_enables_launch_kwarg(monkeypatch):
 def test_default_never_passes_page_unit(monkeypatch):
     assert "page_unit" not in _run(monkeypatch, None)
     assert "page_unit" not in _run(monkeypatch, "0")
+
+
+def test_block_media_env_passes_resource_types(monkeypatch):
+    # 子資源攔除表態（Ed 12-21 准）：env=1 才傳，清單＝圖片/字型/影音。
+    assert _run(monkeypatch, "1", block_env="1").get(
+        "block_resource_types") == ("Image", "Font", "Media")
+
+
+def test_default_never_passes_block_resource_types(monkeypatch):
+    assert "block_resource_types" not in _run(monkeypatch, "1", None)
+    assert "block_resource_types" not in _run(monkeypatch, "1", "0")
