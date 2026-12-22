@@ -53,7 +53,11 @@ class FakePort:
 class TestCronDailyWiring(unittest.TestCase):
     def test_import_without_l1_l0(self):
         m = _load_cron_daily()
-        self.assertEqual(m.DAILY_PAGES, 80)          # 對齊舊 housedb crawl 頁限
+        # 12-22 全量口徑（Ed 令：每日≥200頁、跑自然耗盡；推算見 cron_daily 註解）
+        self.assertEqual(m.SALE_FUSE, 900)
+        self.assertEqual(m.RENT_FUSE, 450)
+        self.assertEqual(m.COURT_FUSE, 250)
+        self.assertGreaterEqual(m.SINYI_SALE_PAGES * len(m.SINYI_SALE_ZIP3), 200)
         self.assertEqual(m.SINYI_SALE_ZIP3, ("103", "104"))
 
     def test_sale_591_full_price_band(self):
