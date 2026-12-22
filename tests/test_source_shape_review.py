@@ -81,3 +81,11 @@ def test_sinyi_empty_sitemap_requires_explicit_source_decision():
     port = Port([Response(text="<urlset></urlset>")])
     with pytest.raises(adapters.SourceDegraded):
         list(adapters.rows_sinyi_rent(port))
+
+
+def test_court_empty_page_ends_pagination_cleanly():
+    """空頁＝翻到盡頭（1222d 實測：北市房屋翻完之後回空頁，非故障）。"""
+    port = Port([Response(text="<tbody><tr><td>&nbsp;</td></tr></tbody>"),
+                 Response(text="<tbody><tr><td>&nbsp;</td></tr></tbody>")])
+    assert list(adapters.rows_court_toestate(port, max_pages=9)) == []
+    assert len(port.replies) == 1  # 第 1 頁空即收，不燒後續頁
