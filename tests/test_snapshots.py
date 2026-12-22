@@ -1,8 +1,12 @@
-"""快照層測（snapshots.run_round／queue）。假 port，不碰真站。"""
+"""快照層測（snapshots.run_round／queue）。假 port，不碰真站。
+
+口徑（1222 定案）：591 詳情頁／圖床被 JS challenge 牆（裸 HTTP、API 詳情、
+受管瀏覽器渲染三實測全 403，渲染存的也是 403 殼），故 591 快照＝L1 payload
+（列表 API 全欄位）存 json.gz、零外打；信義／法拍詳情走 port.get 存 html.gz。
+"""
 import gzip
 import json
 import sqlite3
-import time
 
 from realestate import snapshots
 from realestate.adapters import DegradeCollector
@@ -27,6 +31,25 @@ class Port:
         return r
 
 
+SINCE = 1_797_900_000
+PAY1 = json.dumps({"url": "https://sale.591.com.tw/x/1",
+                   "photo": "https://img1.591.com.tw/a.jpg!208x156.jpg"})
+REC591 = [
+    ("591:new1", PAY1, None, SINCE + 100),
+    ("591:old2", json.dumps({"url": "https://sale.591.com.tw/x/2"}),
+     None, SINCE - 86400 * 30),
+    ("591:gone3", json.dumps({"url": "https://sale.591.com.tw/x/3"}),
+     SINCE - 86400, SINCE - 86400 * 30),
+    ("591:price4", json.dumps({"url": "https://sale.591.com.tw/x/4"}),
+     None, SINCE - 86400 * 20),
+]
+REVS = [("591:price4", SINCE + 50, '{"price": [4000, 3800]}')]
+RECSY = [("sinyi:s5",
+          json.dumps({"url": "https://www.sinyi.com.tw/buy/house/S5",
+                      "photo": "https://img.sinyi.com.tw/s5.jpg"}),
+          None, SINCE + 200)]
+
+
 def _pool(path, records, revisions=()):
     c = sqlite3.connect(path)
     c.execute("CREATE TABLE IF NOT EXISTS records(key TEXT PRIMARY KEY,"
@@ -40,67 +63,54 @@ def _pool(path, records, revisions=()):
     c.close()
 
 
-SINCE = 1_797_900_000
-REC = [
-    ("591:new1", json.dumps({"url": "https://sale.591.com.tw/x/1",
-                             "photo": "https://img1.591.com.tw/a.jpg!208x156.jpg"}),
-     None, SINCE + 100),
-    ("591:old2", json.dumps({"url": "https://sale.591.com.tw/x/2", "photo": ""}),
-     None, SINCE - 86400 * 30),
-    ("591:gone3", json.dumps({"url": "https://sale.591.com.tw/x/3"}),
-     SINCE - 86400, SINCE - 86400 * 30),
-    ("591:price4", json.dumps({"url": "https://sale.591.com.tw/x/4"}),
-     None, SINCE - 86400 * 20),
-]
-REV = [("591:price4", SINCE + 50, '{"price": [4000, 3800]}')]
-
-
-def _tmp_pool(tmp_path):
-    p = tmp_path / "t03_591.db"
-    _pool(p, REC, REV)
-    return [p]
+def _pools(tmp_path):
+    _pool(tmp_path / "t03_591.db", REC591, REVS)
+    _pool(tmp_path / "t03_sinyi.db", RECSY)
+    return [tmp_path / "t03_591.db", tmp_path / "t03_sinyi.db"]
 
 
 def test_queue_picks_new_and_price_changed(tmp_path):
     idx = snapshots.open_index(tmp_path / "snap")
-    q = snapshots.queue(_tmp_pool(tmp_path), idx,
-                        since_epoch=SINCE, limit=50)
+    q = snapshots.queue(_pools(tmp_path), idx, since_epoch=SINCE, limit=50)
     keys = {i["key"]: i["why"] for i in q}
-    assert keys == {"591:new1": "new", "591:price4": "price"}   # 下架者/未變者不入列
-    assert [i for i in q if i["key"] == "591:new1"][0]["photo"] \
-        == "https://img1.591.com.tw/a.jpg"                       # 尺寸後綴已去
+    assert keys == {"591:new1": "new", "591:price4": "price", "sinyi:s5": "new"}
+    n1 = [i for i in q if i["key"] == "591:new1"][0]
+    assert n1["photo"] == "https://img1.591.com.tw/a.jpg"       # 尺寸後綴已去
+    assert n1["payload"] == PAY1                                # 591 快照源＝L1 欄位
 
 
-def test_run_round_saves_html_and_photo(tmp_path):
+def test_591_stores_payload_json_not_blocked_html(tmp_path):
     idx_root = tmp_path / "snap"
-    ports = {"591": Port({
-        "https://sale.591.com.tw/x/1": Resp("<html>1</html>"),
-        "https://sale.591.com.tw/x/4": Resp("<html>4</html>"),
-        "https://img1.591.com.tw/a.jpg": Resp(content=b"JPGDATA"),
+    ports = {"591": Port({}), "sinyi": Port({
+        "https://www.sinyi.com.tw/buy/house/S5": Resp("<html>S5</html>"),
+        "https://img.sinyi.com.tw/s5.jpg": Resp(content=b"SYIMG"),
     })}
-    sink = []
-    dl = DegradeCollector("snap", 20, sink)
-    stat = snapshots.run_round(ports, _tmp_pool(tmp_path), idx_root,
+    dl = DegradeCollector("snap", 20, [])
+    stat = snapshots.run_round(ports, _pools(tmp_path), idx_root,
                                since_epoch=SINCE, limit=50, degrade=dl)
-    assert stat == {"queued": 2, "saved": 2, "photos": 1, "failed": 0}
-    hp = idx_root / "591" / "591_new1.html.gz"
-    assert gzip.decompress(hp.read_bytes()) == b"<html>1</html>"
-    assert (idx_root / "591" / "591_new1.img").read_bytes() == b"JPGDATA"
-    # 重跑同內容＝冪等（不重存）
-    stat2 = snapshots.run_round(ports, _tmp_pool(tmp_path), idx_root,
+    assert stat["saved"] == 3 and stat["failed"] == 0
+    # 591：存 payload json.gz，零外打（詳情／圖床被牆）
+    blob = gzip.decompress((idx_root / "591" / "591_new1.json.gz").read_bytes())
+    assert json.loads(blob)["url"] == "https://sale.591.com.tw/x/1"
+    assert ports["591"].calls == []
+    # 信義：存 html 原文＋抓圖
+    assert gzip.decompress(
+        (idx_root / "sinyi" / "sinyi_s5.html.gz").read_bytes()) == b"<html>S5</html>"
+    assert (idx_root / "sinyi" / "sinyi_s5.img").read_bytes() == b"SYIMG"
+    # 重跑同內容＝冪等
+    stat2 = snapshots.run_round(ports, _pools(tmp_path), idx_root,
                                 since_epoch=SINCE, limit=50,
                                 degrade=DegradeCollector("snap", 20, []))
     assert stat2["saved"] == 0
 
 
 def test_run_round_failure_records_and_continues(tmp_path):
-    ports = {"591": Port({
-        "https://sale.591.com.tw/x/1": RuntimeError("403"),
-        "https://sale.591.com.tw/x/4": Resp("<html>4</html>"),
+    ports = {"591": Port({}), "sinyi": Port({
+        "https://www.sinyi.com.tw/buy/house/S5": RuntimeError("403"),
     })}
     sink = []
     dl = DegradeCollector("snap", 20, sink)
-    stat = snapshots.run_round(ports, _tmp_pool(tmp_path), tmp_path / "s",
+    stat = snapshots.run_round(ports, _pools(tmp_path), tmp_path / "s",
                                since_epoch=SINCE, limit=50, degrade=dl)
-    assert stat["failed"] == 1 and stat["saved"] == 1
-    assert sink[0]["url"] == "https://sale.591.com.tw/x/1"        # 異常網址入帳
+    assert stat["failed"] == 1 and stat["saved"] == 2
+    assert sink[0]["url"] == "https://www.sinyi.com.tw/buy/house/S5"  # 記帳 URL 續跑

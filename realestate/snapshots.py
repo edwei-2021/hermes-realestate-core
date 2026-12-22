@@ -17,7 +17,17 @@ import sqlite3
 import time
 from pathlib import Path
 
+from realestate.adapters import H591
+
 HTML_GZ = ".html.gz"
+
+
+def _headers_for(url: str) -> dict:
+    """591 詳情／圖床需與列表一致的瀏覽器頭（1222 實跑：裸頭 403）。"""
+    if "591.com.tw" in url:
+        ref = "https://rent.591.com.tw/" if "rent." in url else "https://sale.591.com.tw/"
+        return {**H591, "Referer": ref}
+    return {}
 
 
 def open_index(root: Path) -> sqlite3.Connection:
@@ -73,6 +83,7 @@ def queue(pool_dirs: list[Path], index: sqlite3.Connection, *,
                 continue
             items.append({"key": key, "pool": dbf.name, "url": url,
                           "photo": _photo_original(pay.get("photo", "") or ""),
+                          "payload": payload,
                           "why": "price" if key in changed else "new"})
             if len(items) >= limit:
                 return items
@@ -99,7 +110,7 @@ def queue(pool_dirs: list[Path], index: sqlite3.Connection, *,
                     continue
                 items.append({"key": key, "pool": dbf.name, "url": url,
                               "photo": _photo_original(pay.get("photo", "") or ""),
-                              "why": "price"})
+                              "payload": payload, "why": "price"})
                 if len(items) >= limit:
                     return items
         except sqlite3.Error:
@@ -125,6 +136,7 @@ def run_round(ports, pool_dirs: list[Path], root: Path, *,
     index = open_index(root)
     items = queue(pool_dirs, index, since_epoch=since_epoch, limit=limit)
     saved = photos = failed = 0
+    from realestate.adapters import DegradeCollector  # noqa: F401 型別提示用
     for it in items:
         source = it["key"].split(":", 1)[0]
         port = ports.get(source, ports.get("591"))
@@ -134,19 +146,27 @@ def run_round(ports, pool_dirs: list[Path], root: Path, *,
             continue
         html = photo = None
         err = ""
-        try:
-            r = port.get(it["url"])
-            html = (getattr(r, "content", None) or getattr(r, "text", "").encode())
-        except Exception as exc:                       # noqa: BLE001 —— 記帳續跑
-            err = f"detail fetch failed: {exc}"
+        if source == "591":
+            # 591 詳情頁／圖床被 JS challenge 牆（1222 三實測：裸 HTTP、
+            # API 詳情端點、受管瀏覽器渲染全 403——渲染成功存的也是 403 殼）。
+            # 快照＝L1 結構化 payload（列表 API 全欄位），不外打、不存殼。
+            html = (it.get("payload") or "").encode()
+            ext = ".json.gz"
+        else:
+            ext = HTML_GZ
+            try:
+                r = port.get(it["url"], headers=_headers_for(it["url"]))
+                html = (getattr(r, "content", None) or getattr(r, "text", "").encode())
+            except Exception as exc:                   # noqa: BLE001 —— 記帳續跑
+                err = f"detail fetch failed: {exc}"
         sha = hashlib.sha256(html or b"").hexdigest() if html else ""
         prev = index.execute(
             "SELECT html_sha FROM snaps WHERE key=?", (it["key"],)).fetchone()
         if html and prev and prev[0] == sha:
             continue                                   # 內容沒變＝不重存
-        if it.get("photo"):
+        if it.get("photo") and source != "591":   # 591 圖床同牆 403，URL 入帳即可
             try:
-                p = port.get(it["photo"])
+                p = port.get(it["photo"], headers=_headers_for(it["photo"]))
                 photo = getattr(p, "content", None) or b""
             except Exception as exc:                   # noqa: BLE001
                 err = (err + "; " if err else "") + f"photo failed: {exc}"
@@ -162,7 +182,7 @@ def run_round(ports, pool_dirs: list[Path], root: Path, *,
             continue
         d = root / source
         d.mkdir(parents=True, exist_ok=True)
-        hp = d / (_safe(it["key"]) + HTML_GZ)
+        hp = d / (_safe(it["key"]) + ext)
         hp.write_bytes(gzip.compress(html, compresslevel=6))
         pp = ""
         if photo:
