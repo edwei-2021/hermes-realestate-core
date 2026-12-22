@@ -45,11 +45,15 @@ SINYI_RENT_SAMPLE = 200   # 試點上限；全量放開的決定記在 P8 對照
 
 
 def _concat(*gens):
-    """串接多個 generator，延遲求值（第一段 Capped 照常向外傳＝誠實 partial）。"""
+    """串接多個 generator，延遲求值（第一段 Capped 照常向外傳＝誠實 partial）。
+
+    回傳**產生器本身**（呼叫者直接迭代）；回傳函式會讓 guarded 的
+    `yield from` 炸 TypeError（1222b 實跑教訓）。
+    """
     def run():
         for g in gens:
             yield from g
-    return run
+    return run()
 
 
 def build_jobs(port_for):
@@ -72,7 +76,7 @@ def build_jobs(port_for):
         },
         "tauc": {
             "court": lambda p: guarded("court", lambda: adapters.rows_court_toestate(
-                p, city="台北市", max_pages=3)),
+                p, city="台北市", max_pages=60)),
         },
         "tlvr": {
             "lvr": lambda p: guarded("lvr", lambda: adapters.rows_lvr_zip(p)),

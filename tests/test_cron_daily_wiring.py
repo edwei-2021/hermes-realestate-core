@@ -88,7 +88,7 @@ class TestCronDailyWiring(unittest.TestCase):
 
         out, capped = [], None
         try:
-            for row in m._concat(g1(), g2())():
+            for row in m._concat(g1(), g2()):
                 out.append(row)
         except Capped as e:
             capped = e
@@ -118,6 +118,37 @@ class TestCronDailyWiring(unittest.TestCase):
         self.assertIn("from realestate.scan_jobs import", src)
         self.assertNotIn("class ParserEgress", src)
         self.assertNotIn("def guarded(", src)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class ConcatTest(unittest.TestCase):
+    """1222b 實跑教訓：_concat 必須回傳可迭代產生器（guarded yield from 它）。"""
+
+    def test_concat_yields_rows_and_propagates_capped(self):
+        from scripts import cron_daily as cd
+
+        class Capped(Exception):
+            source = "x"
+
+        def g_ok():
+            yield {"a": 1}
+            yield {"a": 2}
+
+        def g_capped():
+            yield {"b": 1}
+            raise Capped("capped:抽樣")
+
+        rows, err = [], None
+        try:  # 模擬 guarded: genfn() 結果要能直接 yield from；Capped 原樣外傳
+            for row in cd._concat(g_ok(), g_capped()):
+                rows.append(row)
+        except Capped as e:
+            err = e
+        self.assertEqual([{"a": 1}, {"a": 2}, {"b": 1}], rows)
+        self.assertIsNotNone(err)
 
 
 if __name__ == "__main__":
