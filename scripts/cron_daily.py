@@ -1,11 +1,16 @@
 """新軌每日蒐集（P7 第二批；取代舊軌 housedb-daily-crawl＋任務3 蒐集腿）。
 
 口徑來源（不另創）：
-- 591 售/租：regionid=1 台北市、**全價帶**（requirements/01 全量非篩選池；
-  頁上限 80 ＝ 舊 housedb crawl --max-pages 80 對齊）。
-- 信義售：1127A 涵蓋行政區 zip3 正典（103 大同＋104 中山），受管瀏覽器渲染。
-- 信義租：rent.xml 樣本上限 200（全站全量待 P8 全量對照後放開——誠實 partial）。
-- 法拍 toestate 台北市；實價 lvr 當季全量。
+- 591 售/租：regionid=1 台北市、**全價帶**（requirements/01 全量非篩選池）；
+  每日跑「自然耗盡＝完整列舉」（Ed 12-22 令：每日至少 200 頁、L0 控速有效即可；
+  實測 total 25,522 售／12,073 租 ÷ 30 頁窗口 ⇒ 全量 ≈ 1,254 請求 ≈ 2.1h@10頁/分）。
+- 信義售：1127A 涵蓋行政區 zip3 正典（103 大同＋104 中山）各 100 頁（合 200 頁/日），
+  受管瀏覽器渲染。
+- 信義租：rent.xml 詳情樣本 400（全站全量待 P8 全量對照後放開——誠實 partial）。
+- 法拍 toestate 台北市（fuse 250 頁）；實價 lvr 當季全量。
+
+單點異常（缺 ID／缺標題／單頁結構壞）＝記帳 URL 續跑，輪末列清單給 Ed 覆核；
+連續異常才停源（adapters.DegradeCollector，Ed 12-22 令）。
 
 成功安静（舊鏈慣例）；只有 crashed/異常失敗才輸出（cron deliver→TG Home）。
 partial（源 cap/失敗）一律記入報告檔並在 stdout 列一行——換軌初期要可見性。
@@ -39,9 +44,26 @@ from realestate.scan_jobs import ParserEgress, SystemClock, guarded  # noqa: E40
 
 SOCK = "/run/user/1000/hermes-egressd/egressd.sock"  # 同 live_round（EGRESSD_SOCK 由 client 讀）
 STATE_DIR = Path.home() / ".hermes" / "data" / "newtrack" / "daily"
-DAILY_PAGES = 80          # 對齊舊 housedb crawl --max-pages 80
-SINYI_SALE_ZIP3 = ("103", "104")   # 1127A 中心 1km 涵蓋區（大同/中山）
-SINYI_RENT_SAMPLE = 200   # 試點上限；全量放開的決定記在 P8 對照
+
+# ── 容量口徑（Ed 12-22 令：不管舊軌限制，重新估算；每日至少 200 頁；L0 控速）──
+# 推算基礎＝12-22 實測 BFF total：售 25,522 件／租 12,073 件（台北市全價帶）。
+# 閘門實速 b591 10 頁/分 ⇒ 售 851 頁＋租 403 頁 ≈ 2.1h，daily 額度 5000 用 25%，
+# 時限 6h 內——所以直接跑「自然耗盡＝完整列舉」，fuse 只是安全保險絲。
+SALE_FUSE = 900           # 25,522÷30≈851 頁 ×1.06 餘裕
+RENT_FUSE = 450           # 12,073÷30≈403 頁 ×1.1 餘裕
+COURT_FUSE = 250          # 台北市法拍全量；12-22 首輪 60 頁未見尾，×4 保險
+SINYI_SALE_ZIP3 = ("103", "104")   # 1127A 涵蓋區（大同/中山）
+SINYI_SALE_PAGES = 100    # 每 zip3；兩區合計 200 頁/日＝Ed 下限（頁次制 10 頁/分）
+SINYI_RENT_SAMPLE = 400   # 詳情樣本（sitemap 全量更大——誠實 partial，P8 對照放開）
+
+# 單點異常記帳簿（URL＋原因）；閾值推導見 adapters.DegradeCollector docstring：
+# 列級 20（=一頁窗口 30 的 2/3，連續即結構問題）、頁級 3（連續 3 頁壞＝改版/封頁）、
+# 詳情級 10（詳情缺率歷史≈0，連續 10＝sitemap 與站台脫節）。
+DEGRADES: list[dict] = []
+
+
+def _dl(tag: str, streak: int) -> adapters.DegradeCollector:
+    return adapters.DegradeCollector(tag, streak, DEGRADES)
 
 
 def _concat(*gens):
@@ -57,29 +79,38 @@ def _concat(*gens):
 
 
 def build_jobs(port_for):
-    """task → source → job（每日量級口徑；與 live_round 試跑版的差異全在這裡）。"""
+    """task → source → job（每日量級口徑；與 live_round 試跑版的差異全在這裡）。
+
+    degrade 收集器在 job 執行時建立（每輪新帳），單點異常記帳續跑。
+    """
     return {
         "t03": {
             "591": lambda p: guarded("591", lambda: adapters.rows_sale_591(
-                p, regionid=1, price=None, max_pages=DAILY_PAGES, city="台北市")),
+                p, regionid=1, price=None, max_pages=SALE_FUSE, city="台北市",
+                degrade=_dl("t03/591-sale", 20))),
             "sinyi": lambda p: guarded("sinyi", lambda: _concat(
                 adapters.rows_sinyi_sale(p, city_slug="Taipei-city",
-                                         zip3=SINYI_SALE_ZIP3[0], max_pages=5),
+                                         zip3=SINYI_SALE_ZIP3[0],
+                                         max_pages=SINYI_SALE_PAGES),
                 adapters.rows_sinyi_sale(p, city_slug="Taipei-city",
-                                         zip3=SINYI_SALE_ZIP3[1], max_pages=5))),
+                                         zip3=SINYI_SALE_ZIP3[1],
+                                         max_pages=SINYI_SALE_PAGES))),
         },
         "trent": {
             "591": lambda p: guarded("591", lambda: adapters.rows_rent_591(
-                p, regionid=1, max_pages=DAILY_PAGES)),
+                p, regionid=1, max_pages=RENT_FUSE,
+                degrade=_dl("trent/591-rent", 20))),
             "sinyi": lambda p: guarded("sinyi", lambda: adapters.rows_sinyi_rent(
-                p, limit=SINYI_RENT_SAMPLE)),
+                p, limit=SINYI_RENT_SAMPLE, degrade=_dl("trent/sinyi-rent", 10))),
         },
         "tauc": {
             "court": lambda p: guarded("court", lambda: adapters.rows_court_toestate(
-                p, city="台北市", max_pages=60)),
+                p, city="台北市", max_pages=COURT_FUSE,
+                degrade=_dl("tauc/court", 3))),
         },
         "tlvr": {
-            "lvr": lambda p: guarded("lvr", lambda: adapters.rows_lvr_zip(p)),
+            "lvr": lambda p: guarded("lvr", lambda: adapters.rows_lvr_zip(
+                p, degrade=_dl("tlvr/lvr", 20))),
         },
     }
 
@@ -142,14 +173,26 @@ def main() -> int:
             partials.append(f"{task}: " + ",".join(bad))
 
     client.close()
+    entry_extra = {"degraded": list(DEGRADES)}
+    for task in report["tasks"]:
+        report["tasks"][task].update(entry_extra)
     STATE_DIR.mkdir(parents=True, exist_ok=True)
-    (STATE_DIR / f"{a.round_id}.json").write_text(
+    report["degraded_count"] = len(DEGRADES)
+    report_path = STATE_DIR / f"{a.round_id}.json"
+    report_path.write_text(
         json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
 
     if hard_fail:
         print("每日蒐集失敗：" + "；".join(hard_fail)
               + f"（round {a.round_id}）")
         return 1
+    if DEGRADES:
+        # Ed 12-22 令：異常直接列網址給你看，不等裁決——已自動跳過續掃。
+        print(f"異常物件 {len(DEGRADES)} 筆（已跳過續掃，網址供覆核）：")
+        for e in DEGRADES[:12]:
+            print(f"  [{e['tag']}] {e['reason']}  ←  {e['url']}")
+        if len(DEGRADES) > 12:
+            print(f"  …（其餘 {len(DEGRADES) - 12} 筆全文見報告檔 {report_path}）")
     if partials:
         print(f"每日蒐集完成（有源未完整）：{'；'.join(partials)}")
     return 0

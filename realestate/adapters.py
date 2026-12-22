@@ -48,6 +48,42 @@ class SourceDegraded(Exception):
         super().__init__(f"{source}: {why}")
 
 
+PAGE_WINDOW = 30  # 591 BFF 每頁窗口（正典 rent firstRow=30*(page-1)；跳过空頁同窗口推進）
+
+
+class DegradeCollector:
+    """單點異常＝記帳（URL＋原因）續跑；只有「連續」異常才判源級停止。
+
+    Ed 12-22 令：單點異常不等裁決——記下異常網址直接往下繼續掃。
+    連續閘（max_consecutive）是 fail-closed 兜底：整站改版／被封頁會是
+    「連續」壞，此時停源維持 R2「失敗≠缺席」語意，單點壞不許打死整條腿。
+    degrade=None（未注入）＝維持舊 fail-closed 行為（舊測試∕呼叫端不變）。
+    """
+
+    def __init__(self, tag: str, max_consecutive: int, sink=None):
+        self.tag = tag
+        self.max = max_consecutive
+        self.sink = sink if sink is not None else []
+        self.entries: list[dict] = []
+        self._streak = 0
+
+    def record(self, url: str, reason: str) -> int:
+        entry = {"tag": self.tag, "url": url, "reason": reason}
+        self.entries.append(entry)
+        self.sink.append(entry)
+        self._streak += 1
+        return self._streak
+
+    def ok(self) -> None:
+        self._streak = 0
+
+    def blown(self, streak: int) -> SourceDegraded:
+        return SourceDegraded(
+            self.tag.split("/", 1)[-1],
+            f"連續 {streak} 筆異常（末筆 {self.entries[-1]['reason']}；"
+            f"本輪共 {len(self.entries)} 筆異常已記帳）")
+
+
 def _bff_page(response, field: str) -> tuple[list, int]:
     """A successful HTTP status alone cannot prove a complete 591 snapshot."""
     try:
@@ -82,11 +118,12 @@ def _num(s):
 
 
 # ---------------------------------------------------------------- 出售 591
-def rows_sale_591(port, *, regionid: int, price="0_1500", max_pages=3, city=""):
+def rows_sale_591(port, *, regionid: int, price="0_1500", max_pages=3, city="",
+                  degrade: DegradeCollector | None = None):
     """bff v1 正常售（中古屋 type=2）。完整耗盡才正常結束；cap → Capped。
 
     price=None ＝全價帶（housedb 正典口徑：全量非篩選池，requirements/01；
-    0_1500 僅供 3A 試跑）。
+    0_1500 僅供 3A 試跑）。degrade 注入時單點壞行／壞頁記帳續跑。
     """
     off, seen = 0, set()
     for page in range(max_pages):
@@ -95,20 +132,37 @@ def rows_sale_591(port, *, regionid: int, price="0_1500", max_pages=3, city=""):
                   "sort": 1}
         if price:
             params["price"] = price
-        r = port.get("https://bff-house.591.com.tw/v1/web/sale/list",
-                     params=params,
+        purl = "https://bff-house.591.com.tw/v1/web/sale/list"
+        r = port.get(purl, params=params,
                      headers={**H591, "Referer": "https://sale.591.com.tw/"})
         lst, total = _bff_page(r, "house_list")
         if not lst:
             if total == 0:
                 return                         # Explicit, validated empty set.
-            raise SourceDegraded("591", f"empty sale page before total={total}")
+            shown = f"{purl}?firstRow={off}&regionid={regionid}"
+            if degrade is None:
+                raise SourceDegraded("591", f"empty sale page before total={total}")
+            n = degrade.record(shown, f"空頁 off={off}（total={total}）")
+            if n >= degrade.max:
+                raise degrade.blown(n)
+            off += PAGE_WINDOW                 # 跳頁續掃（窗口固定）
+            time.sleep(PAUSE)
+            continue
+        if degrade is not None:
+            degrade.ok()                       # 頁面可解析＝連續計數歸零
         for t in lst:
             if t.get("type") != "2":
                 continue                       # 只留中古屋（正典規則）
             hid = t.get("houseid")
             if hid is None or hid == "":
-                raise SourceDegraded("591", "sale row missing houseid")
+                if degrade is None:
+                    raise SourceDegraded("591", "sale row missing houseid")
+                n = degrade.record(
+                    f"{purl}?firstRow={off}&regionid={regionid}",
+                    f"列缺 houseid（title={t.get('title')!r}）")
+                if n >= degrade.max:
+                    raise degrade.blown(n)
+                continue
             if hid in seen:
                 continue
             seen.add(hid)
@@ -132,25 +186,42 @@ def rows_sale_591(port, *, regionid: int, price="0_1500", max_pages=3, city=""):
 
 
 # ---------------------------------------------------------------- 出租 591
-def rows_rent_591(port, *, regionid: int, max_pages=3):
-    """bff v3 出租（items）。正典 rent_scan_v3 參數組。"""
+def rows_rent_591(port, *, regionid: int, max_pages=3,
+                  degrade: DegradeCollector | None = None):
+    """bff v3 出租（items）。正典 rent_scan_v3 參數組。degrade 注入同售線。"""
     seen = set()
     for page in range(1, max_pages + 1):
-        r = port.get("https://bff-house.591.com.tw/v3/web/rent/list",
+        purl = "https://bff-house.591.com.tw/v3/web/rent/list"
+        r = port.get(purl,
                      params={"timestamp": int(time.time() * 1000),
                              "regionid": regionid, "group": 0,
-                             "firstRow": 30 * (page - 1), "page": page,
+                             "firstRow": PAGE_WINDOW * (page - 1), "page": page,
                              "shType": "list", "sort": 1},
                      headers={**H591, "Referer": "https://rent.591.com.tw/"})
         items, total = _bff_page(r, "items")
         if not items:
             if total == 0:
                 return
-            raise SourceDegraded("591", f"empty rent page before total={total}")
+            shown = f"{purl}?page={page}&regionid={regionid}"
+            if degrade is None:
+                raise SourceDegraded("591", f"empty rent page before total={total}")
+            n = degrade.record(shown, f"空頁 page={page}（total={total}）")
+            if n >= degrade.max:
+                raise degrade.blown(n)
+            continue                           # 跳頁續掃（page 制自然推進）
+        if degrade is not None:
+            degrade.ok()
         for t in items:
             hid = t.get("id")
             if hid is None or hid == "":
-                raise SourceDegraded("591", "rent row missing id")
+                if degrade is None:
+                    raise SourceDegraded("591", "rent row missing id")
+                n = degrade.record(
+                    f"{purl}?page={page}&regionid={regionid}",
+                    f"列缺 id（title={t.get('title')!r}）")
+                if n >= degrade.max:
+                    raise degrade.blown(n)
+                continue
             if hid in seen:
                 continue
             seen.add(hid)
@@ -164,22 +235,32 @@ def rows_rent_591(port, *, regionid: int, max_pages=3):
                    "houseage": _num(t.get("houseage")),
                    "community_name": t.get("community_name"),
                    "url": f"https://rent.591.com.tw/detail/{t.get('type', 1)}-{hid}"}
-        if 30 * page >= total:
+        if PAGE_WINDOW * page >= total:
             return
         time.sleep(PAUSE)
     raise Capped("591", f"出租頁數上限 {max_pages}")
 
 
 # ---------------------------------------------------------------- 法拍 toestate
-def rows_court_toestate(port, *, city="台北市", max_pages=1):
-    """toestate 清單（房屋 pill 預設）。pk＝官方 key（法院|年|字|號|標別|拍賣日）。"""
+def rows_court_toestate(port, *, city="台北市", max_pages=1,
+                        degrade: DegradeCollector | None = None):
+    """toestate 清單（房屋 pill 預設）。pk＝官方 key（法院|年|字|號|標別|拍賣日）。
+
+    degrade 注入：單頁結構異常（無表格／無連結且非「查無資料」）記帳跳頁續掃；
+    連續閘命中才停源（整站改版兜底）。
+    """
     for page in range(1, max_pages + 1):
         url = f"https://toestate.tw/foreclosures?city={quote(city)}" + \
               (f"&page={page}" if page > 1 else "")
         r = port.get(url, headers={"User-Agent": UA})
         table = re.search(r"<tbody\b[^>]*>(.*?)</tbody\s*>", r.text, re.S | re.I)
         if table is None:
-            raise SourceDegraded("court", f"page {page} missing foreclosure table")
+            if degrade is None:
+                raise SourceDegraded("court", f"page {page} missing foreclosure table")
+            n = degrade.record(url, f"page {page} missing foreclosure table")
+            if n >= degrade.max:
+                raise degrade.blown(n)
+            continue
         got = 0
         for block in re.findall(r"<tr\b[^>]*>(.*?)</tr\s*>", table.group(1), re.S | re.I):
             m = re.search(r"/foreclosures/lot\?key=([^\"']+)", block)
@@ -211,14 +292,21 @@ def rows_court_toestate(port, *, city="台北市", max_pages=1):
         if not got:
             if re.search(r"查無資料|尚無資料|無資料|沒有資料|no\s+results", table.group(1), re.I):
                 return
-            raise SourceDegraded("court", f"page {page} has no parseable lot link")
+            if degrade is None:
+                raise SourceDegraded("court", f"page {page} has no parseable lot link")
+            n = degrade.record(url, f"page {page} has no parseable lot link")
+            if n >= degrade.max:
+                raise degrade.blown(n)
+            continue
+        if degrade is not None:
+            degrade.ok()
         time.sleep(PAUSE)
     raise Capped("court", f"法拍頁數上限 {max_pages}")
 
 
 # ---------------------------------------------------------------- 實價 plvr
 def rows_lvr_zip(port, *, season="115S3", city_prefix="a", file="a_lvr_land_a.csv",
-                 limit=None):
+                 limit=None, degrade: DegradeCollector | None = None):
     """國土署實價登錄 season zip（Ed 11-04 正典源）。pk＝官方「編號」。"""
     url = ("https://plvr.land.moi.gov.tw/DownloadSeason"
            f"?season={season}&type=zip&fileName=lvr_landcsv.zip")
@@ -240,7 +328,14 @@ def rows_lvr_zip(port, *, season="115S3", city_prefix="a", file="a_lvr_land_a.cs
             continue
         if not no:
             if any(str(value or "").strip() for value in row.values()):
-                raise SourceDegraded("lvr", "nonempty CSV row missing 編號")
+                if degrade is None:
+                    raise SourceDegraded("lvr", "nonempty CSV row missing 編號")
+                n_bad = degrade.record(
+                    f"zip:{file}",
+                    f"列缺編號（鄉鎮={row.get('鄉鎮市區', '?')} 標的={row.get('交易標的', '?')}）")
+                if n_bad >= degrade.max:
+                    raise degrade.blown(n_bad)
+                continue
             continue
         yield {"pk": f"{season}:{city_prefix}:{no}", "tx_kind": "sale",
                "dataset": "actual_price",
@@ -261,8 +356,12 @@ def rows_lvr_zip(port, *, season="115S3", city_prefix="a", file="a_lvr_land_a.cs
 RENT_DETAIL = None  # 延後綁定，見函式內正典 regex
 
 
-def rows_sinyi_rent(port, *, limit=8):
-    """rent.xml sitemap（全站正源）→ 詳情 SSR。cap=limit 詳情（本輪抽樣）。"""
+def rows_sinyi_rent(port, *, limit=8, degrade: DegradeCollector | None = None):
+    """rent.xml sitemap（全站正源）→ 詳情 SSR。cap=limit 詳情（本輪抽樣）。
+
+    degrade 注入：單筆詳情抓取失敗／缺標題 → 記帳跳過續跑（Ed 12-22 令）；
+    連續 limit 閘命中才停源。
+    """
     r = port.get("https://www.sinyi.com.tw/rent.xml", headers={"User-Agent": UA})
     try:
         root = ElementTree.fromstring(r.text)
@@ -279,17 +378,27 @@ def rows_sinyi_rent(port, *, limit=8):
         raise SourceDegraded("sinyi", "rent sitemap has no detail links")
     n = 0
     for index, code in enumerate(codes):
+        durl = f"https://www.sinyi.com.tw/rent/houseno/{code}"
         try:
-            d = port.get(f"https://www.sinyi.com.tw/rent/houseno/{code}",
-                         headers={"User-Agent": UA}, timeout_s=25.0).text
-        except Exception as exc:                  # noqa: BLE001 —— 缺一筆就不完整
-            raise SourceDegraded("sinyi", f"rent detail {code} failed: {exc}") from exc
+            d = port.get(durl, headers={"User-Agent": UA}, timeout_s=25.0).text
+        except Exception as exc:                  # noqa: BLE001
+            if degrade is None:                   # 未注入＝舊語意：缺一筆即不完整
+                raise SourceDegraded("sinyi", f"rent detail {code} failed: {exc}") from exc
+            n_bad = degrade.record(durl, f"rent detail {code} fetch failed: {exc}")
+            if n_bad >= degrade.max:
+                raise degrade.blown(n_bad)
+            continue
         m = re.search(r"<title>([^<]*)</title>", d)
         title = (m.group(1) if m else "").strip()
         mc = re.match(r"(台北市|新北市|桃園市|台中市|台南市|高雄市)"
                       r"([一-龥]{1,4}[區市鄉鎮])", title)
         if not mc:
-            raise SourceDegraded("sinyi", f"rent detail {code} lacks expected title")
+            if degrade is None:
+                raise SourceDegraded("sinyi", f"rent detail {code} lacks expected title")
+            n_bad = degrade.record(durl, f"rent detail {code} lacks expected title")
+            if n_bad >= degrade.max:
+                raise degrade.blown(n_bad)
+            continue
         mp = re.search(r"租金([\d,，]+)", title) or re.search(r"([\d,]{2,})\s*元/月", d)
         mp2 = re.search(r"坪數[：:]\s*([\d.]+)\s*坪", d)
         yield {"pk": code, "tx_kind": "rent", "source": "sinyi",
@@ -298,6 +407,8 @@ def rows_sinyi_rent(port, *, limit=8):
                "ping": _num(mp2.group(1)) if mp2 else None,
                "url": f"https://www.sinyi.com.tw/rent/houseno/{code}"}
         n += 1
+        if degrade is not None:
+            degrade.ok()                          # 成功一笔＝连续计数归零
         if n >= limit:
             if index < len(codes) - 1:
                 raise Capped("sinyi", f"租屋詳情限 {limit} 筆（sitemap 全量更多）")
