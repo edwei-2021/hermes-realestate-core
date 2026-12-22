@@ -17,7 +17,9 @@ partial（源 cap/失敗）一律記入報告檔並在 stdout 列一行——換
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
+import os
 import sys
 import time
 from pathlib import Path
