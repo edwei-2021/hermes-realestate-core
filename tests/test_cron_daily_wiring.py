@@ -53,10 +53,14 @@ class FakePort:
 class TestCronDailyWiring(unittest.TestCase):
     def test_import_without_l1_l0(self):
         m = _load_cron_daily()
-        # 12-22 全量口徑（Ed 令：每日≥200頁、跑自然耗盡；推算見 cron_daily 註解）
-        self.assertEqual(m.SALE_FUSE, 900)
-        self.assertEqual(m.RENT_FUSE, 450)
-        self.assertEqual(m.COURT_FUSE, 250)
+        # 12-22 定案（Ed 核准單 IP 安全線 250；b591 政策正典在 hermes-egressd
+        # buckets.yaml daily=250）：兩腿列表合計必須落在 [200, 250] 帶內——
+        # ≥200＝Ed 每日列表頁下限（單 IP 合計口徑），≤250＝日額留重試餘裕。
+        self.assertEqual(m.SALE_FUSE, 150)
+        self.assertEqual(m.RENT_FUSE, 80)
+        self.assertGreaterEqual(m.SALE_FUSE + m.RENT_FUSE, 200)
+        self.assertLessEqual(m.SALE_FUSE + m.RENT_FUSE, 250)
+        self.assertEqual(m.COURT_FUSE, 250)   # 法拍走 b_auct3p 獨立額度
         self.assertGreaterEqual(m.SINYI_SALE_PAGES * len(m.SINYI_SALE_ZIP3), 200)
         self.assertEqual(m.SINYI_SALE_ZIP3, ("103", "104"))
 
