@@ -1,0 +1,124 @@
+"""cron_daily 接線單測（P7 第二批；離線零真請求，本輪全跑）。
+
+守的紅線：
+- import scripts/cron_daily 不依賴 datacore/egressd（unit CI 不裝 L1/L0 套件）。
+- 591 售源＝全價帶（price=None 不得把 price 參數發出去；requirements/01 全量池）。
+- 信義售兩 admin 區串接：第一段 Capped 照常外傳（誠實 partial，不吞）。
+- guarded 協定：任意例外 → AdapterError 帶 .source；同站 Capped 原樣通過。
+- live_round 重構回歸：接線件搬到 realestate.scan_jobs 後同源可匯入。
+"""
+import importlib.util
+import sys
+import unittest
+from pathlib import Path
+
+_ROOT = Path(__file__).resolve().parents[1]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+from realestate.adapters import Capped                # noqa: E402
+from realestate.scan_jobs import AdapterError, guarded  # noqa: E402
+
+
+def _load_cron_daily():
+    spec = importlib.util.spec_from_file_location(
+        "cron_daily", _ROOT / "scripts" / "cron_daily.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)          # 必須在無 datacore/egressd 環境成功
+    return mod
+
+
+class FakeResp:
+    def __init__(self, payload):
+        self._p = payload
+
+    def json(self):
+        return self._p
+
+
+class FakePort:
+    """記錄每次 get 的 params；回空頁（total=0 → 正常完結）。"""
+
+    def __init__(self, pages=None):
+        self.calls = []
+        self.pages = pages or []
+
+    def get(self, url, params=None, headers=None, timeout_s=None, **kw):
+        self.calls.append({"url": url, "params": dict(params or {})})
+        if self.pages:
+            return self.pages.pop(0)
+        return FakeResp({"data": {"house_list": [], "items": [], "total": 0}})
+
+
+class TestCronDailyWiring(unittest.TestCase):
+    def test_import_without_l1_l0(self):
+        m = _load_cron_daily()
+        self.assertEqual(m.DAILY_PAGES, 80)          # 對齊舊 housedb crawl 頁限
+        self.assertEqual(m.SINYI_SALE_ZIP3, ("103", "104"))
+
+    def test_sale_591_full_price_band(self):
+        m = _load_cron_daily()
+        port = FakePort()
+        jobs = m.build_jobs(lambda s: port)
+        job = jobs["t03"]["591"](port)               # ParserEgress 契約：callable→呼叫
+        list(job() if callable(job) else job)        # total=0 → 空完結
+        self.assertEqual(len(port.calls), 1)
+        p = port.calls[0]["params"]
+        self.assertNotIn("price", p)                 # 全價帶：不得發 price
+        self.assertEqual(p["type"], 2)
+        self.assertEqual(p["regionid"], 1)
+
+    def test_sinyi_sale_two_districts_concat(self):
+        m = _load_cron_daily()
+        port = FakePort()
+        jobs = m.build_jobs(lambda s: port)
+        job = jobs["t03"]["sinyi"](port)             # 不實際呼叫：render 走真站受管瀏覽器
+        self.assertTrue(callable(job))               # 只驗接線可組裝（concat 邏輯另測）
+
+    def test_concat_propagates_capped(self):
+        m = _load_cron_daily()
+
+        def g1():
+            yield {"pk": "a"}
+            yield {"pk": "b"}
+            raise Capped("591", "cap")
+
+        def g2():
+            yield {"pk": "c"}
+
+        out, capped = [], None
+        try:
+            for row in m._concat(g1(), g2())():
+                out.append(row)
+        except Capped as e:
+            capped = e
+        self.assertEqual([r["pk"] for r in out], ["a", "b"])
+        self.assertIsNotNone(capped)                 # cap 不吞＝誠實 partial
+
+    def test_guarded_wraps_foreign_errors(self):
+        def boom():
+            raise RuntimeError("parser exploded")
+            yield  # noqa
+
+        with self.assertRaises(AdapterError) as cm:
+            list(guarded("591", boom)())
+        self.assertEqual(cm.exception.source, "591")
+
+    def test_guarded_passes_same_source_capped(self):
+        def capped_gen():
+            yield {"pk": "a"}
+            raise Capped("sinyi", "cap")
+
+        with self.assertRaises(Capped):
+            list(guarded("sinyi", capped_gen)())
+
+    def test_live_round_shares_scan_jobs(self):
+        # 重構回歸：live_round 必須從 scan_jobs 匯入（不得留重複定義）
+        src = (_ROOT / "scripts" / "live_round.py").read_text(encoding="utf-8")
+        self.assertIn("from realestate.scan_jobs import", src)
+        self.assertNotIn("class ParserEgress", src)
+        self.assertNotIn("def guarded(", src)
+
+
+if __name__ == "__main__":
+    unittest.main()

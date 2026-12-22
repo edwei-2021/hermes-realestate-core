@@ -1,0 +1,148 @@
+"""新軌每日蒐集（P7 第二批；取代舊軌 housedb-daily-crawl＋任務3 蒐集腿）。
+
+口徑來源（不另創）：
+- 591 售/租：regionid=1 台北市、**全價帶**（requirements/01 全量非篩選池；
+  頁上限 80 ＝ 舊 housedb crawl --max-pages 80 對齊）。
+- 信義售：1127A 涵蓋行政區 zip3 正典（103 大同＋104 中山），受管瀏覽器渲染。
+- 信義租：rent.xml 樣本上限 200（全站全量待 P8 全量對照後放開——誠實 partial）。
+- 法拍 toestate 台北市；實價 lvr 當季全量。
+
+成功安静（舊鏈慣例）；只有 crashed/異常失敗才輸出（cron deliver→TG Home）。
+partial（源 cap/失敗）一律記入報告檔並在 stdout 列一行——換軌初期要可見性。
+
+手動：
+  <core venv>/bin/python scripts/cron_daily.py [--db /mnt/d/h-data/datacore]
+      [--tasks t03,trent,tauc,tlvr] [--out FILE]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+_ROOT = Path(__file__).resolve().parents[1]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+from realestate import adapters, calibers            # noqa: E402
+from realestate.scan import pool_name, run_scan      # noqa: E402
+from realestate.scan_jobs import ParserEgress, SystemClock, guarded  # noqa: E402
+
+SOCK = "/run/user/1000/hermes-egressd/egressd.sock"  # 同 live_round（EGRESSD_SOCK 由 client 讀）
+STATE_DIR = Path.home() / ".hermes" / "data" / "newtrack" / "daily"
+DAILY_PAGES = 80          # 對齊舊 housedb crawl --max-pages 80
+SINYI_SALE_ZIP3 = ("103", "104")   # 1127A 中心 1km 涵蓋區（大同/中山）
+SINYI_RENT_SAMPLE = 200   # 試點上限；全量放開的決定記在 P8 對照
+
+
+def _concat(*gens):
+    """串接多個 generator，延遲求值（第一段 Capped 照常向外傳＝誠實 partial）。"""
+    def run():
+        for g in gens:
+            yield from g
+    return run
+
+
+def build_jobs(port_for):
+    """task → source → job（每日量級口徑；與 live_round 試跑版的差異全在這裡）。"""
+    return {
+        "t03": {
+            "591": lambda p: guarded("591", lambda: adapters.rows_sale_591(
+                p, regionid=1, price=None, max_pages=DAILY_PAGES, city="台北市")),
+            "sinyi": lambda p: guarded("sinyi", lambda: _concat(
+                adapters.rows_sinyi_sale(p, city_slug="Taipei-city",
+                                         zip3=SINYI_SALE_ZIP3[0], max_pages=5),
+                adapters.rows_sinyi_sale(p, city_slug="Taipei-city",
+                                         zip3=SINYI_SALE_ZIP3[1], max_pages=5))),
+        },
+        "trent": {
+            "591": lambda p: guarded("591", lambda: adapters.rows_rent_591(
+                p, regionid=1, max_pages=DAILY_PAGES)),
+            "sinyi": lambda p: guarded("sinyi", lambda: adapters.rows_sinyi_rent(
+                p, limit=SINYI_RENT_SAMPLE)),
+        },
+        "tauc": {
+            "court": lambda p: guarded("court", lambda: adapters.rows_court_toestate(
+                p, city="台北市", max_pages=3)),
+        },
+        "tlvr": {
+            "lvr": lambda p: guarded("lvr", lambda: adapters.rows_lvr_zip(p)),
+        },
+    }
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--db", default="/mnt/d/h-data/datacore")
+    ap.add_argument("--round-id", default=f"daily-{time.strftime('%Y%m%d-%H%M')}")
+    ap.add_argument("--tasks", default="t03,trent,tauc,tlvr")
+    ap.add_argument("--out", default="")
+    a = ap.parse_args()
+
+    want = {t.strip() for t in a.tasks.split(",") if t.strip()}
+    # L1/L0 依賴延遲到 main（unit CI 不裝 datacore/egressd，import 本檔需無害）
+    from datacore import Datacore
+    from egressd_client import EgressClient
+    from realestate.egressd_port import EgressdPort
+
+    client = EgressClient(SOCK, default_trace_id=a.round_id)
+    ports: dict = {}
+
+    def port_for(source):
+        if source not in ports:
+            ports[source] = EgressdPort(client, source=source)
+        return ports[source]
+
+    task_jobs = {k: v for k, v in build_jobs(port_for).items() if k in want}
+    dc = Datacore(a.db)
+    report = {"round_id": a.round_id, "ts": int(time.time()), "tasks": {}}
+    hard_fail, partials = [], []
+
+    for task, jm in task_jobs.items():
+        cal = calibers.load(task)
+        for src in cal.get("sources") or []:
+            try:
+                dc.pool_register(pool_name(task, src), source_url=f"egressd://{src}",
+                                 freshness_max_days=30, gone_rounds=3)
+            except Exception:  # noqa: BLE001 —— 已在册
+                pass
+        egress = ParserEgress(port_for, jm)
+        t0 = time.time()
+        try:
+            res = run_scan(task, egress=egress, pool=dc,
+                           clock=SystemClock(),
+                           scan_round_id=a.round_id, trace_id=a.round_id)
+            entry = {"status": res.status, "notes": list(res.notes),
+                     "counts": dict(res.counts),
+                     "per_source": [{"source": s.source, "rows": s.rows,
+                                     "invalid": s.invalid, "complete": s.complete,
+                                     "failure": s.failure} for s in res.results]}
+        except Exception as e:  # noqa: BLE001 —— 崩潰也收尾
+            entry = {"status": "crashed", "error": f"{type(e).__name__}: {e}"}
+        entry["elapsed_s"] = round(time.time() - t0, 1)
+        report["tasks"][task] = entry
+        if entry["status"] == "crashed":
+            hard_fail.append(f"{task} crashed: {entry.get('error')}")
+        if entry["status"] == "partial":
+            bad = [f"{s['source']}({s['failure'] or 'capped'})"
+                   for s in entry.get("per_source", []) if not s["complete"]]
+            partials.append(f"{task}: " + ",".join(bad))
+
+    client.close()
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    (STATE_DIR / f"{a.round_id}.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    if hard_fail:
+        print("每日蒐集失敗：" + "；".join(hard_fail)
+              + f"（round {a.round_id}）")
+        return 1
+    if partials:
+        print(f"每日蒐集完成（有源未完整）：{'；'.join(partials)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

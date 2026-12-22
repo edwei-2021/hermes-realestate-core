@@ -30,49 +30,10 @@ from egressd_client import EgressClient              # noqa: E402
 from realestate import adapters                      # noqa: E402
 from realestate.egressd_port import EgressdPort      # noqa: E402
 from realestate.scan import pool_name, run_scan      # noqa: E402
+from realestate.scan_jobs import (AdapterError,      # noqa: E402  共用同源
+                                  ParserEgress, SystemClock, guarded)
 
 SOCK = "/run/user/1000/hermes-egressd/egressd.sock"
-
-
-class SystemClock:
-    def now(self):
-        return int(time.time())
-
-
-class AdapterError(Exception):
-    """任何 adapter 例外都補 .source → scan 的隔離協定（失敗≠缺席，R2）。"""
-
-    def __init__(self, source: str, cause: Exception):
-        self.source = source
-        self.code = getattr(cause, "code", type(cause).__name__)
-        super().__init__(f"{type(cause).__name__}: {cause}")
-
-
-def guarded(source: str, genfn):
-    def run():
-        try:
-            yield from genfn()
-        except Exception as e:                        # noqa: BLE001 —— 隔離協定
-            if getattr(e, "source", None) == source:  # Capped 原樣通過
-                raise
-            raise AdapterError(source, e) from e
-    return run
-
-
-class ParserEgress:
-    """caliber 源名 → 正式 adapter（jobs 由調度腳本注入，任務模組不內嵌口徑）。"""
-
-    def __init__(self, port_factory, jobs: dict):
-        self.port_factory, self.jobs = port_factory, jobs
-
-    def fetch(self, name: str, **kw):
-        try:
-            it = self.jobs[name](self.port_factory(name))
-        except Exception as e:                     # noqa: BLE001 —— 接線錯誤（KeyError/TypeError…）
-            if getattr(e, "source", None) == name:
-                raise
-            raise AdapterError(name, e) from e     # 補 .source → run_scan 當該源失敗
-        return it() if callable(it) else it
 
 
 def main() -> int:

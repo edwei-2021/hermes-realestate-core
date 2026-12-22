@@ -83,13 +83,20 @@ def _num(s):
 
 # ---------------------------------------------------------------- 出售 591
 def rows_sale_591(port, *, regionid: int, price="0_1500", max_pages=3, city=""):
-    """bff v1 正常售（中古屋 type=2）。完整耗盡才正常結束；cap → Capped。"""
+    """bff v1 正常售（中古屋 type=2）。完整耗盡才正常結束；cap → Capped。
+
+    price=None ＝全價帶（housedb 正典口徑：全量非篩選池，requirements/01；
+    0_1500 僅供 3A 試跑）。
+    """
     off, seen = 0, set()
     for page in range(max_pages):
+        params = {"type": 2, "category": 1, "regionid": regionid,
+                  "firstRow": off, "shType": "list",
+                  "sort": 1}
+        if price:
+            params["price"] = price
         r = port.get("https://bff-house.591.com.tw/v1/web/sale/list",
-                     params={"type": 2, "category": 1, "regionid": regionid,
-                             "price": price, "firstRow": off, "shType": "list",
-                             "sort": 1},
+                     params=params,
                      headers={**H591, "Referer": "https://sale.591.com.tw/"})
         lst, total = _bff_page(r, "house_list")
         if not lst:
