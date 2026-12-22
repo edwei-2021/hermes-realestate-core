@@ -17,14 +17,21 @@ partial（源 cap/失敗）一律記入報告檔並在 stdout 列一行——換
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
+import os
 import sys
 import time
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[1]
-if str(_ROOT) not in sys.path:
-    sys.path.insert(0, str(_ROOT))
+os.environ.setdefault("HERMES_EGRESSD_REPO", str(_ROOT.parent / "hermes-egressd"))
+for _p in (_ROOT, _ROOT.parent / "hermes-datacore",
+           _ROOT.parent / "hermes-egressd",
+           Path.home() / ".hermes/cache/scratch/opscore-pin"):
+    # 路徑鏡像 live_round：正式環境（egressd venv）沒有裝 datacore∕egressd_client
+    if _p.is_dir() and str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
 from realestate import adapters, calibers            # noqa: E402
 from realestate.scan import pool_name, run_scan      # noqa: E402
