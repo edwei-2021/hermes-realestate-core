@@ -118,6 +118,8 @@ def build_jobs(port_for):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", default="/mnt/d/h-data/datacore")
+    ap.add_argument("--snap-root", default="/mnt/d/h-data/snapshots")
+    ap.add_argument("--snap-limit", type=int, default=600)
     ap.add_argument("--round-id", default=f"daily-{time.strftime('%Y%m%d-%H%M')}")
     ap.add_argument("--tasks", default="t03,trent,tauc,tlvr")
     ap.add_argument("--out", default="")
@@ -172,6 +174,18 @@ def main() -> int:
                    for s in entry.get("per_source", []) if not s["complete"]]
             partials.append(f"{task}: " + ",".join(bad))
 
+    # 快照腿（Ed 12-22 令：下架前留價格與標的物——今日新掛牌＋今日價格修訂必拍）
+    try:
+        from realestate import snapshots
+        pool_dirs = [p for p in sorted((Path(a.db) / "pools").glob("*.db"))
+                     if "lvr" not in p.name]
+        snap = snapshots.run_round(
+            ports, pool_dirs, Path(a.snap_root),
+            since_epoch=int(time.time()) - 86400, limit=a.snap_limit,
+            degrade=_dl("snap", 20))
+        report["snapshot"] = snap
+    except Exception as e:  # noqa: BLE001 —— 快照失敗不打死清單輪
+        report["snapshot"] = {"error": f"{type(e).__name__}: {e}"}
     client.close()
     entry_extra = {"degraded": list(DEGRADES)}
     for task in report["tasks"]:

@@ -167,6 +167,7 @@ def rows_sale_591(port, *, regionid: int, price="0_1500", max_pages=3, city="",
                 continue
             seen.add(hid)
             yield {"pk": str(hid), "tx_kind": "sale",
+                   "photo": str(t.get("photo_url") or "").split("!")[0],
                    "prop_form": PROP_FORM.get(t.get("build_purpose", ""), "house"),
                    "title": t.get("title"), "price": _num(t.get("price")),
                    "unit_price": _num(t.get("unitprice")),
@@ -229,6 +230,8 @@ def rows_rent_591(port, *, regionid: int, max_pages=3,
             if t.get("price_unit") == "萬/月" and price is not None:
                 price *= 10000
             yield {"pk": str(hid), "tx_kind": "rent",
+                   "photo": str(t.get("cover") or t.get("default_big_cover")
+                                or "").split("!")[0],
                    "title": t.get("title"), "price": price,
                    "price_unit": t.get("price_unit"), "address": t.get("address"),
                    "town": t.get("region_name", ""), "floor": t.get("floor"),
