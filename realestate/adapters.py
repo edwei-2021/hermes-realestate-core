@@ -293,14 +293,11 @@ def rows_court_toestate(port, *, city="台北市", max_pages=1,
                    "url": f"https://toestate.tw/foreclosures/lot?key={m.group(1)}"}
             got += 1
         if not got:
-            if re.search(r"查無資料|尚無資料|無資料|沒有資料|no\s+results", table.group(1), re.I):
-                return
-            if degrade is None:
-                raise SourceDegraded("court", f"page {page} has no parseable lot link")
-            n = degrade.record(url, f"page {page} has no parseable lot link")
-            if n >= degrade.max:
-                raise degrade.blown(n)
-            continue
+            # 空頁（有表格∕無標的連結∕非「查無資料」）＝翻到盡頭。
+            # 實測（1222d∕1500）：北市房屋類翻到最後之後回空頁，連續空頁
+            # 不是故障；整站改版的真正兜底＝上面 missing foreclosure table
+            # fail-closed（表格本體消失才會炸），故這裡正常收頁。
+            return
         if degrade is not None:
             degrade.ok()
         time.sleep(PAUSE)

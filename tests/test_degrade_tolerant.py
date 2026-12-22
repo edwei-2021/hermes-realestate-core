@@ -115,13 +115,14 @@ def test_court_bad_page_skipped_and_scan_continues():
     assert "page 2" in sink[0]["reason"]
 
 
-def test_court_no_lot_link_page_skipped_unless_no_results_text():
+def test_court_no_lot_link_page_ends_pagination_not_skipped():
+    """空頁語意換軌（1222d 實測）：翻到空＝盡頭，直接收，不再往後燒頁。"""
     seq = [Resp(text="<tbody><tr><td>nothing</td></tr></tbody>"),
-           Resp(text=LOT % KEY.replace("|", "%7C"))]
+           RuntimeError("不該再往後翻頁")]
     dl = DegradeCollector("tauc/court", 3, sink := [])
     got = _collect(adapters.rows_court_toestate(Port(seq), max_pages=2,
                                                 degrade=dl))
-    assert len(got) == 1 and len(sink) == 1
+    assert got == [] and sink == []                     # 盡頭＝正常結束非異常
 
 
 def test_court_consecutive_blows_source():
