@@ -23,7 +23,23 @@ from xml.etree import ElementTree
 
 UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/129.0 Safari/537.36")
-H591 = {"User-Agent": UA, "Accept": "application/json"}
+# 12-27 加固：591 WAF 自 12-26 午后起對最小頭回 403（本機最後成功 12-26 09:48；
+# 同 IP Chrome 通行、python 最小頭死）。改為完整 XHR 頭組——瀏覽器對
+# bff-house 發 JSON XHR 時就是這組（sec-ch-ua／Sec-Fetch-*／Origin 齊全）。
+# Origin 為每腿覆寫值（sale／rent 站別），此處預設 www 站僅防漏帶。
+H591 = {
+    "User-Agent": UA,
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7",
+    "Origin": "https://www.591.com.tw",
+    "Sec-Fetch-Dest": "empty",
+    "Sec-Fetch-Mode": "cors",
+    "Sec-Fetch-Site": "same-site",
+    "sec-ch-ua": '"Chromium";v="129", "Not(A:Brand";v="24", '
+                 '"Google Chrome";v="129"',
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": '"Linux"',
+}
 PROP_FORM = {"公寓": "apartment", "華廈": "mansion", "电梯大楼": "building",
              "電梯大樓": "building", "透天": "townhouse", "土地": "land",
              "車位": "parking", "倉庫": "storage", "店鋪": "shop"}
@@ -134,7 +150,8 @@ def rows_sale_591(port, *, regionid: int, price="0_1500", max_pages=3, city="",
             params["price"] = price
         purl = "https://bff-house.591.com.tw/v1/web/sale/list"
         r = port.get(purl, params=params,
-                     headers={**H591, "Referer": "https://sale.591.com.tw/"})
+                     headers={**H591, "Referer": "https://sale.591.com.tw/",
+                              "Origin": "https://sale.591.com.tw"})
         lst, total = _bff_page(r, "house_list")
         if not lst:
             if total == 0:
@@ -198,7 +215,8 @@ def rows_rent_591(port, *, regionid: int, max_pages=3,
                              "regionid": regionid, "group": 0,
                              "firstRow": PAGE_WINDOW * (page - 1), "page": page,
                              "shType": "list", "sort": 1},
-                     headers={**H591, "Referer": "https://rent.591.com.tw/"})
+                     headers={**H591, "Referer": "https://rent.591.com.tw/",
+                              "Origin": "https://rent.591.com.tw"})
         items, total = _bff_page(r, "items")
         if not items:
             if total == 0:

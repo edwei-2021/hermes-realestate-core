@@ -58,11 +58,15 @@ class EgressdPort:
                     continue
                 raise FetchError(self.source, e) from e
         if resp.status_code >= 400:
-            raise FetchError(self.source, _HttpStatus(resp.status_code, url))
+            # 12-27：帶回應本體摘要（WAF 攔除原因常寫在 body），摺平空白限 180 字
+            raise FetchError(self.source, _HttpStatus(
+                resp.status_code, url, getattr(resp, "text", "") or ""))
         return resp
 
 
 class _HttpStatus(Exception):
-    def __init__(self, status: int, url: str):
+    def __init__(self, status: int, url: str, body: str = ""):
         self.code = f"http_{status}"
-        super().__init__(f"http_{status} for {url}")
+        excerpt = " ".join(body.split())[:180]
+        super().__init__(f"http_{status} for {url}"
+                         + (f" | {excerpt}" if excerpt else ""))
