@@ -1,0 +1,5 @@
+# 台南出租（591 bff v3；Ed 12-27 令本機補件）。信義台南租腿待登錄。
+kind: scan
+sources: ["591"]
+pk_field:
+  "591": pk

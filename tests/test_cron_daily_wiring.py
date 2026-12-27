@@ -44,7 +44,8 @@ class FakePort:
         self.pages = pages or []
 
     def get(self, url, params=None, headers=None, timeout_s=None, **kw):
-        self.calls.append({"url": url, "params": dict(params or {})})
+        self.calls.append({"url": url, "params": dict(params or {}),
+                           "headers": dict(headers or {})})
         if self.pages:
             return self.pages.pop(0)
         return FakeResp({"data": {"house_list": [], "items": [], "total": 0}})
@@ -126,6 +127,53 @@ class TestCronDailyWiring(unittest.TestCase):
         self.assertIn("from realestate.scan_jobs import", src)
         self.assertNotIn("class ParserEgress", src)
         self.assertNotIn("def guarded(", src)
+
+
+class TestTnnLegs(unittest.TestCase):
+    """12-27 台南補件腿（Ed 令：本機優先補台南；手機軌被標暫停）。
+
+    守的紅線：regionid=15 釘台南；全價帶不得發 price；12-27 加固後 591 腿
+    必帶完整 XHR 頭（Origin 站別正確＋Sec-Fetch-＊／sec-ch-ua 齊全）；
+    口徑誠實登錄 591 單源（信義台南腿待登錄）。
+    """
+
+    def test_tnn_sale_registered_regionid15_full_band_headers(self):
+        m = _load_cron_daily()
+        port = FakePort()
+        jobs = m.build_jobs(lambda s: port)
+        self.assertEqual(list(jobs["tnnsale"]), ["591"])
+        job = jobs["tnnsale"]["591"](port)
+        list(job() if callable(job) else job)
+        self.assertEqual(len(port.calls), 1)
+        p = port.calls[0]["params"]
+        self.assertEqual(p["regionid"], 15)
+        self.assertNotIn("price", p)
+        hdr = port.calls[0]["headers"]
+        self.assertEqual(hdr["Origin"], "https://sale.591.com.tw")
+        self.assertEqual(hdr["Sec-Fetch-Site"], "same-site")
+        self.assertIn("sec-ch-ua", hdr)
+
+    def test_tnn_rent_regionid15_origin_rent(self):
+        m = _load_cron_daily()
+        port = FakePort()
+        jobs = m.build_jobs(lambda s: port)
+        job = jobs["tnnrent"]["591"](port)
+        list(job() if callable(job) else job)
+        self.assertEqual(port.calls[0]["params"]["regionid"], 15)
+        self.assertEqual(port.calls[0]["headers"]["Origin"],
+                         "https://rent.591.com.tw")
+
+    def test_tnn_fuse_values(self):
+        m = _load_cron_daily()
+        self.assertEqual(m.TN_SALE_FUSE, 150)
+        self.assertEqual(m.TN_RENT_FUSE, 80)
+
+    def test_calibers_registered(self):
+        from realestate import calibers
+        for t in ("tnnsale", "tnnrent"):
+            cal = calibers.load(t)
+            self.assertEqual(cal.get("sources"), ["591"])
+            self.assertEqual(cal.get("pk_field"), {"591": "pk"})
 
 
 if __name__ == "__main__":

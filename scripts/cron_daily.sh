@@ -8,5 +8,6 @@ PY="$HOME/Rebuild202612/hermes-egressd/.venv/bin/python"
 SOCK="/run/user/1000/hermes-egressd/egressd.sock"
 [ -S "$SOCK" ] || { echo "每日蒐集未跑：egressd daemon 不在（socket 缺失）"; exit 1; }
 cd "$CORE" || exit 1
-timeout 6h "$PY" scripts/cron_daily.py --db /mnt/d/h-data/datacore
+# 12-27：參數穿透（手動補腿用，如 --tasks tnnsale,tnnrent）
+timeout 6h "$PY" scripts/cron_daily.py --db /mnt/d/h-data/datacore "$@"
 exit $?

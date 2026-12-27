@@ -55,6 +55,11 @@ COURT_FUSE = 250          #   門檻由兩腿列表分攤（Ed 定案單 IP 合�
                           #   12-22 實證 900/450 全量口徑單日 495 筆→被標，作廢。
                           # 台北市法拍全量走 b_auct3p（非 b591），額度獨立不動。
 SINYI_SALE_ZIP3 = ("103", "104")   # 1127A 涵蓋區（大同/中山）
+# 台南補件（Ed 12-27 令：本機優先補台南；手機軌兩端被標暫停）。額度與台北共用
+# b591 日額 250——由 egressd 日閘統一擋，此處 fuse 僅為單腿上限。信義台南腿
+# 待登錄（雙源規則），本批誠實登錄 591 單源。
+TN_SALE_FUSE = 150
+TN_RENT_FUSE = 80
 SINYI_SALE_PAGES = 100    # 每 zip3；兩區合計 200 頁/日＝Ed 下限（頁次制 10 頁/分）
 SINYI_RENT_SAMPLE = 400   # 詳情樣本（sitemap 全量更大——誠實 partial，P8 對照放開）
 
@@ -104,6 +109,16 @@ def build_jobs(port_for):
                 degrade=_dl("trent/591-rent", 20))),
             "sinyi": lambda p: guarded("sinyi", lambda: adapters.rows_sinyi_rent(
                 p, limit=SINYI_RENT_SAMPLE, degrade=_dl("trent/sinyi-rent", 10))),
+        },
+        "tnnsale": {
+            "591": lambda p: guarded("591", lambda: adapters.rows_sale_591(
+                p, regionid=15, price=None, max_pages=TN_SALE_FUSE, city="台南市",
+                degrade=_dl("tnnsale/591-sale", 20))),
+        },
+        "tnnrent": {
+            "591": lambda p: guarded("591", lambda: adapters.rows_rent_591(
+                p, regionid=15, max_pages=TN_RENT_FUSE,
+                degrade=_dl("tnnrent/591-rent", 20))),
         },
         "tauc": {
             "court": lambda p: guarded("court", lambda: adapters.rows_court_toestate(
