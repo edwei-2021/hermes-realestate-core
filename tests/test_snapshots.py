@@ -132,3 +132,35 @@ def test_phone_pool_keys_bare_still_no_fetch_591(tmp_path):
     assert ports["591"].calls == []                     # 零外打
     assert (tmp_path / "s2" / "591" / "11789460.json.gz").exists()
 
+
+def test_403_first_hit_aborts_whole_round(tmp_path):
+    """Ed 12-28 令：403/429/熔斷見一次即全停——不得再碰後面的物件。"""
+    from realestate.pause import PauseSignal
+    recs = [("sinyi:s1", json.dumps(
+                {"url": "https://www.sinyi.com.tw/buy/house/S1"}), None,
+             SINCE + 200),
+            ("sinyi:s2", json.dumps(
+                {"url": "https://www.sinyi.com.tw/buy/house/S2"}), None,
+             SINCE + 201)]
+    _pool(tmp_path / "t03_sinyi.db", recs)
+    port = Port({"https://www.sinyi.com.tw/buy/house/S1":
+                 RuntimeError("http_403 for https://www.sinyi.com.tw/..."),
+                 "https://www.sinyi.com.tw/buy/house/S2": Resp("never")})
+    import pytest
+    with pytest.raises(PauseSignal):
+        snapshots.run_round({"sinyi": port}, [tmp_path / "t03_sinyi.db"],
+                            tmp_path / "s3", since_epoch=SINCE, limit=50,
+                            degrade=DegradeCollector("snap", 20, []))
+    assert port.calls[-1].endswith("/S1")   # 403 之後零請求（排序無關）
+
+
+def test_breaker_open_is_pause_class_too():
+    """熔斷拒發（deny: breaker_open）與 403/429 同屬 pause 類；timeout 不是。"""
+    from realestate.pause import is_pause_class
+    assert is_pause_class(
+        "AdapterError: FetchError:breaker_open:egressd deny: breaker_open@591")
+    assert is_pause_class("photo failed: http_403 for https://img2.591...")
+    assert is_pause_class("http_429 for https://bff-house.591.com.tw/...")
+    assert not is_pause_class(
+        "FetchError:ReadTimeout:Read timed out (read timeout=10.0)")  # 軟性網通
+

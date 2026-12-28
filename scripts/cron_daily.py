@@ -41,6 +41,7 @@ for _p in (_ROOT, _ROOT.parent / "hermes-datacore",
 from realestate import adapters, calibers            # noqa: E402
 from realestate.scan import pool_name, run_scan      # noqa: E402
 from realestate.scan_jobs import ParserEgress, SystemClock, guarded  # noqa: E402
+from realestate.pause import is_pause_class  # noqa: E402  (12-28：403/429 全停)
 
 SOCK = "/run/user/1000/hermes-egressd/egressd.sock"  # 同 live_round（EGRESSD_SOCK 由 client 讀）
 STATE_DIR = Path.home() / ".hermes" / "data" / "newtrack" / "daily"
@@ -160,6 +161,9 @@ def main() -> int:
     dc = Datacore(a.db)
     report = {"round_id": a.round_id, "ts": int(time.time()), "tasks": {}}
     hard_fail, partials = [], []
+    # Ed 12-28 令：403/429/熔斷拒發＝見一次即全停（含後續腿與快照腿），
+    # 不重試、不續跑；熔斷保持開＝出站零；恢復须人工（Ed）明示。
+    paused = ""
 
     for task, jm in task_jobs.items():
         cal = calibers.load(task)
@@ -180,10 +184,20 @@ def main() -> int:
                      "per_source": [{"source": s.source, "rows": s.rows,
                                      "invalid": s.invalid, "complete": s.complete,
                                      "failure": s.failure} for s in res.results]}
+            hits = [f"{s['source']}({s['failure']})"
+                    for s in entry["per_source"]
+                    if s["failure"] and is_pause_class(s["failure"])]
+            if hits:
+                paused = f"{task}: " + "；".join(hits)
         except Exception as e:  # noqa: BLE001 —— 崩潰也收尾
             entry = {"status": "crashed", "error": f"{type(e).__name__}: {e}"}
+            if is_pause_class(entry["error"]):
+                entry["status"] = "paused"
+                paused = f"{task}: {entry['error']}"
         entry["elapsed_s"] = round(time.time() - t0, 1)
         report["tasks"][task] = entry
+        if paused:
+            break                       # 全停：後續腿一律不發請求
         if entry["status"] == "crashed":
             hard_fail.append(f"{task} crashed: {entry.get('error')}")
         if entry["status"] == "partial":
@@ -192,27 +206,41 @@ def main() -> int:
             partials.append(f"{task}: " + ",".join(bad))
 
     # 快照腿（Ed 12-22 令：下架前留價格與標的物——今日新掛牌＋今日價格修訂必拍）
-    try:
-        from realestate import snapshots
-        pool_dirs = [p for p in sorted((Path(a.db) / "pools").glob("*.db"))
-                     if "lvr" not in p.name]
-        snap = snapshots.run_round(
-            ports, pool_dirs, Path(a.snap_root),
-            since_epoch=int(time.time()) - 86400, limit=a.snap_limit,
-            degrade=_dl("snap", 20))
-        report["snapshot"] = snap
-    except Exception as e:  # noqa: BLE001 —— 快照失敗不打死清單輪
-        report["snapshot"] = {"error": f"{type(e).__name__}: {e}"}
+    if paused:
+        report["snapshot"] = {"skipped": f"403/429 全停：{paused}"}
+    else:
+        try:
+            from realestate import snapshots
+            pool_dirs = [p for p in sorted((Path(a.db) / "pools").glob("*.db"))
+                         if "lvr" not in p.name]
+            snap = snapshots.run_round(
+                ports, pool_dirs, Path(a.snap_root),
+                since_epoch=int(time.time()) - 86400, limit=a.snap_limit,
+                degrade=_dl("snap", 20))
+            report["snapshot"] = snap
+        except Exception as e:  # noqa: BLE001 —— 快照失敗不打死清單輪
+            if is_pause_class(f"{e}"):
+                paused = f"snap: {e}"          # 快照撞 403/429＝同样全停收口
+                report["snapshot"] = {"paused": str(e)}
+            else:
+                report["snapshot"] = {"error": f"{type(e).__name__}: {e}"}
     client.close()
     entry_extra = {"degraded": list(DEGRADES)}
     for task in report["tasks"]:
         report["tasks"][task].update(entry_extra)
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     report["degraded_count"] = len(DEGRADES)
+    if paused:
+        report["paused"] = paused
     report_path = STATE_DIR / f"{a.round_id}.json"
     report_path.write_text(
         json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
 
+    if paused:
+        print("⛔ 403/429 見一次即全停（Ed 12-28 令）：" + paused
+              + f"（round {a.round_id}）——不重試、後續腿與快照腿已跳過、"
+                "熔斷保持開＝出站零；恢復须 Ed 明示後人工 reset")
+        return 2
     if hard_fail:
         print("每日蒐集失敗：" + "；".join(hard_fail)
               + f"（round {a.round_id}）")
