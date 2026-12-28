@@ -86,7 +86,7 @@ def _concat(*gens):
     return run()
 
 
-def build_jobs(port_for):
+def build_jobs(port_for, human=None):
     """task → source → job（每日量級口徑；與 live_round 試跑版的差異全在這裡）。
 
     degrade 收集器在 job 執行時建立（每輪新帳），單點異常記帳續跑。
@@ -95,7 +95,7 @@ def build_jobs(port_for):
         "t03": {
             "591": lambda p: guarded("591", lambda: adapters.rows_sale_591(
                 p, regionid=1, price=None, max_pages=SALE_FUSE, city="台北市",
-                degrade=_dl("t03/591-sale", 20))),
+                degrade=_dl("t03/591-sale", 20), human=human)),
             "sinyi": lambda p: guarded("sinyi", lambda: _concat(
                 adapters.rows_sinyi_sale(p, city_slug="Taipei-city",
                                          zip3=SINYI_SALE_ZIP3[0],
@@ -107,19 +107,19 @@ def build_jobs(port_for):
         "trent": {
             "591": lambda p: guarded("591", lambda: adapters.rows_rent_591(
                 p, regionid=1, max_pages=RENT_FUSE,
-                degrade=_dl("trent/591-rent", 20))),
+                degrade=_dl("trent/591-rent", 20), human=human)),
             "sinyi": lambda p: guarded("sinyi", lambda: adapters.rows_sinyi_rent(
                 p, limit=SINYI_RENT_SAMPLE, degrade=_dl("trent/sinyi-rent", 10))),
         },
         "tnnsale": {
             "591": lambda p: guarded("591", lambda: adapters.rows_sale_591(
                 p, regionid=15, price=None, max_pages=TN_SALE_FUSE, city="台南市",
-                degrade=_dl("tnnsale/591-sale", 20))),
+                degrade=_dl("tnnsale/591-sale", 20), human=human)),
         },
         "tnnrent": {
             "591": lambda p: guarded("591", lambda: adapters.rows_rent_591(
                 p, regionid=15, max_pages=TN_RENT_FUSE,
-                degrade=_dl("tnnrent/591-rent", 20))),
+                degrade=_dl("tnnrent/591-rent", 20), human=human)),
         },
         "tauc": {
             "court": lambda p: guarded("court", lambda: adapters.rows_court_toestate(
@@ -153,14 +153,24 @@ def main() -> int:
     # 同 URL、同 H591 頭，requests 掛死 vs Chrome 指紋 200＋資料。故在此注入
     # Chrome 指紋 session（egressd_client 本就支援注入）。缺庫時退回 requests
     # 並把 transport 寫進報告＝降級必須可見，禁無聲換指紋。
+    # 12-28 真人化（准試）：含 591 腿的輪次建 HumanDriver——指紋身分每日
+    # 輪替（impersonate＋UA＋語系成組）、開場網頁、log-normal 停留、穿插看詳情。
+    from realestate import humanize
+    human = None
+    if want & {"t03", "trent", "tnnsale", "tnnrent"}:
+        human = humanize.HumanDriver(seed=a.round_id)
     chrome_sess = None
     transport = "requests"
-    try:
-        from curl_cffi import requests as _cr
-        chrome_sess = _cr.Session(impersonate="chrome")
-        transport = "curl_cffi/chrome"
-    except ImportError:
-        pass
+    if human is not None:
+        chrome_sess = human.profile.session()
+        transport = f"curl_cffi/{human.profile.impersonate}+human"
+    else:
+        try:
+            from curl_cffi import requests as _cr
+            chrome_sess = _cr.Session(impersonate="chrome")
+            transport = "curl_cffi/chrome"
+        except ImportError:
+            pass
     client = EgressClient(SOCK, default_trace_id=a.round_id, session=chrome_sess)
     ports: dict = {}
 
@@ -169,10 +179,15 @@ def main() -> int:
             ports[source] = EgressdPort(client, source=source)
         return ports[source]
 
-    task_jobs = {k: v for k, v in build_jobs(port_for).items() if k in want}
+    task_jobs = {k: v for k, v in build_jobs(port_for, human=human).items()
+                 if k in want}
     dc = Datacore(a.db)
     report = {"round_id": a.round_id, "ts": int(time.time()),
               "transport": transport, "tasks": {}}
+    if human is not None:
+        report["human"] = {"profile": human.profile.impersonate,
+                           "warmup_error": human.warmup_error,
+                           "actions": human.log[:200]}
     hard_fail, partials = [], []
     # Ed 12-28 令：403/429/熔斷拒發＝見一次即全停（含後續腿與快照腿），
     # 不重試、不續跑；熔斷保持開＝出站零；恢復须人工（Ed）明示。
