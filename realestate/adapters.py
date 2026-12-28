@@ -135,12 +135,16 @@ def _num(s):
 
 # ---------------------------------------------------------------- 出售 591
 def rows_sale_591(port, *, regionid: int, price="0_1500", max_pages=3, city="",
-                  degrade: DegradeCollector | None = None):
+                  degrade: DegradeCollector | None = None, human=None):
     """bff v1 正常售（中古屋 type=2）。完整耗盡才正常結束；cap → Capped。
 
     price=None ＝全價帶（housedb 正典口徑：全量非篩選池，requirements/01；
     0_1500 僅供 3A 試跑）。degrade 注入時單點壞行／壞頁記帳續跑。
+    human（realestate.humanize.HumanDriver）注入時走真人化序列：開場網頁、
+    log-normal 停留、穿插看詳情；缺席＝舊態（PAUSE 節拍，測試路徑不變）。
     """
+    if human is not None:
+        human.warmup(port, "sale")
     off, seen = 0, set()
     for page in range(max_pages):
         params = {"type": 2, "category": 1, "regionid": regionid,
@@ -151,8 +155,12 @@ def rows_sale_591(port, *, regionid: int, price="0_1500", max_pages=3, city="",
         purl = "https://bff-house.591.com.tw/v1/web/sale/list"
         r = port.get(purl, params=params,
                      headers={**H591, "Referer": "https://sale.591.com.tw/",
-                              "Origin": "https://sale.591.com.tw"})
+                              "Origin": "https://sale.591.com.tw",
+                              **(human.profile.hdr_over() if human else {})})
+        if human is not None:
+            human.depart()
         lst, total = _bff_page(r, "house_list")
+        page_ids = [t.get("houseid") for t in lst if t.get("houseid")]
         if not lst:
             if total == 0:
                 return                         # Explicit, validated empty set.
@@ -163,7 +171,10 @@ def rows_sale_591(port, *, regionid: int, price="0_1500", max_pages=3, city="",
             if n >= degrade.max:
                 raise degrade.blown(n)
             off += PAGE_WINDOW                 # 跳頁續掃（窗口固定）
-            time.sleep(PAUSE)
+            if human is not None:
+                human.page_gap("sale")
+            else:
+                time.sleep(PAUSE)
             continue
         if degrade is not None:
             degrade.ok()                       # 頁面可解析＝連續計數歸零
@@ -199,14 +210,21 @@ def rows_sale_591(port, *, regionid: int, price="0_1500", max_pages=3, city="",
         off += max(len(lst), 1)                # 依原始回傳窗口推進（含置頂廣告）
         if off >= total:
             return
-        time.sleep(PAUSE)
+        if human is not None:
+            human.page_gap("sale")
+            human.maybe_look_detail(port, "sale", page_ids)
+        else:
+            time.sleep(PAUSE)
     raise Capped("591", f"出售頁數上限 {max_pages}")
 
 
 # ---------------------------------------------------------------- 出租 591
 def rows_rent_591(port, *, regionid: int, max_pages=3,
-                  degrade: DegradeCollector | None = None):
-    """bff v3 出租（items）。正典 rent_scan_v3 參數組。degrade 注入同售線。"""
+                  degrade: DegradeCollector | None = None, human=None):
+    """bff v3 出租（items）。正典 rent_scan_v3 參數組。degrade 注入同售線。
+    human 注入走真人化序列（見 rows_sale_591 說明）。"""
+    if human is not None:
+        human.warmup(port, "rent")
     seen = set()
     for page in range(1, max_pages + 1):
         purl = "https://bff-house.591.com.tw/v3/web/rent/list"
@@ -216,8 +234,12 @@ def rows_rent_591(port, *, regionid: int, max_pages=3,
                              "firstRow": PAGE_WINDOW * (page - 1), "page": page,
                              "shType": "list", "sort": 1},
                      headers={**H591, "Referer": "https://rent.591.com.tw/",
-                              "Origin": "https://rent.591.com.tw"})
+                              "Origin": "https://rent.591.com.tw",
+                              **(human.profile.hdr_over() if human else {})})
+        if human is not None:
+            human.depart()
         items, total = _bff_page(r, "items")
+        page_ids = [t.get("id") for t in items if t.get("id")]
         if not items:
             if total == 0:
                 return
@@ -258,7 +280,11 @@ def rows_rent_591(port, *, regionid: int, max_pages=3,
                    "url": f"https://rent.591.com.tw/detail/{t.get('type', 1)}-{hid}"}
         if PAGE_WINDOW * page >= total:
             return
-        time.sleep(PAUSE)
+        if human is not None:
+            human.page_gap("rent")
+            human.maybe_look_detail(port, "rent", page_ids)
+        else:
+            time.sleep(PAUSE)
     raise Capped("591", f"出租頁數上限 {max_pages}")
 
 
