@@ -48,6 +48,29 @@ def test_passes_through_ok():
     assert port.post("https://x").status_code == 200
 
 
+class RecClient:
+    def __init__(self):
+        self.kw: dict = {}
+
+    def get(self, url, **kw):
+        self.kw = kw
+        return Resp()
+
+
+def test_default_ua_always_attached_ed_1228():
+    """Ed 12-28 鐵令收口：呼叫端沒帶 UA 必補；帶了 headers 不動其 UA。"""
+    from realestate.egressd_port import DEFAULT_UA
+    c = RecClient()
+    port = EgressdPort(c, source="misc")
+    port.get("https://x")                                   # 完全沒帶
+    assert c.kw["headers"]["User-Agent"] == DEFAULT_UA
+    port.get("https://x", headers={"Referer": "https://r/"})  # 帶他頭沒帶 UA
+    assert c.kw["headers"]["User-Agent"] == DEFAULT_UA
+    assert c.kw["headers"]["Referer"] == "https://r/"
+    port.get("https://x", headers={"User-Agent": "H591custom"})  # 自帶不動
+    assert c.kw["headers"]["User-Agent"] == "H591custom"
+
+
 def test_l0_error_code_is_preserved_not_overwritten():
     port = EgressdPort(DenyClient(), source="591")
     with pytest.raises(FetchError) as ei:

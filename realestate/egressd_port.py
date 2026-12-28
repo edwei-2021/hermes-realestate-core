@@ -12,6 +12,13 @@ import time
 
 MAX_WAIT_S = 90.0   # 遵從閘道等待指示的累计上限；超時才記 FetchError（partial）
 
+# Ed 12-28 鐵令：所有對外 request 必帶 header，嚴禁裸 UA。本端口是唯一出口，
+# 故在此結構性兜底——呼叫端沒帶 UA 就補瀏覽器 UA（帶了就不動，H591 等完整頭
+# 組原样通過）。教訓：12-26 裸 python-requests UA 被 591 擋、12-27 最小頭又被
+# WAF 擋；各呼叫點漏帶是常態，防呆必須做在收口處而非逐點自律。
+DEFAULT_UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/129.0 Safari/537.36")
+
 
 class FetchError(Exception):
     """本層抓取失敗：type 名稱為 `FetchError` 且帶 .source（scan 的隔離判別）。"""
@@ -46,6 +53,8 @@ class EgressdPort:
         （可能已扣額度，紀律不变）。
         """
         deadline = time.monotonic() + MAX_WAIT_S
+        kw["headers"] = {**(kw.get("headers") or {})}
+        kw["headers"].setdefault("User-Agent", DEFAULT_UA)
         while True:
             try:
                 resp = getattr(self.client, verb)(url, **kw)
