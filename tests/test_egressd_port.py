@@ -93,3 +93,14 @@ def test_http_status_becomes_code():
 def test_port_error_is_a_fetch_failure_for_scan():
     # scan 的隔離判別：type 名 FetchError ∕ .source → 記失敗不炸全輪
     assert scan._is_fetch_error(FetchError("591", Blocked()))
+
+
+def test_fetch_error_int_code_curl_cffi_1228():
+    """curl_cffi 例外自帶 int .code（libcurl 碼）——FetchError 摺字串不得再炸
+    TypeError（12-28 台南租 Timeout 實證：'in <string>' requires string）。"""
+    class CurlishTimeout(Exception):
+        code = 28
+        def __str__(self): return "Timeout"
+    e = FetchError("591", CurlishTimeout())
+    assert e.code == "28"
+    assert "28" in str(e)

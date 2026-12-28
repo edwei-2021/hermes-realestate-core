@@ -29,7 +29,10 @@ class FetchError(Exception):
 
     def __init__(self, source: str, cause: Exception):
         self.source = source
-        self.code = getattr(cause, "code", None) or type(cause).__name__
+        # code 可能是 int（curl_cffi 例外自帶 libcurl 數值碼，12-28 實證）——一律
+        # 摺成字串；為 None 時退回例外型名。
+        code = getattr(cause, "code", None)
+        self.code = str(code) if code is not None else type(cause).__name__
         self.retry_after_s = getattr(cause, "retry_after_s", None)
         detail = str(cause) or type(cause).__name__
         super().__init__(f"{self.code}:{detail}" if self.code not in detail else detail)
