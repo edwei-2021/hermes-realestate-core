@@ -149,7 +149,19 @@ def main() -> int:
     from egressd_client import EgressClient
     from realestate.egressd_port import EgressdPort
 
-    client = EgressClient(SOCK, default_trace_id=a.round_id)
+    # Ed 12-28 實測：591 WAF 對 python-requests 的 TLS 指紋靜默丟包——同 IP、
+    # 同 URL、同 H591 頭，requests 掛死 vs Chrome 指紋 200＋資料。故在此注入
+    # Chrome 指紋 session（egressd_client 本就支援注入）。缺庫時退回 requests
+    # 並把 transport 寫進報告＝降級必須可見，禁無聲換指紋。
+    chrome_sess = None
+    transport = "requests"
+    try:
+        from curl_cffi import requests as _cr
+        chrome_sess = _cr.Session(impersonate="chrome")
+        transport = "curl_cffi/chrome"
+    except ImportError:
+        pass
+    client = EgressClient(SOCK, default_trace_id=a.round_id, session=chrome_sess)
     ports: dict = {}
 
     def port_for(source):
@@ -159,7 +171,8 @@ def main() -> int:
 
     task_jobs = {k: v for k, v in build_jobs(port_for).items() if k in want}
     dc = Datacore(a.db)
-    report = {"round_id": a.round_id, "ts": int(time.time()), "tasks": {}}
+    report = {"round_id": a.round_id, "ts": int(time.time()),
+              "transport": transport, "tasks": {}}
     hard_fail, partials = [], []
     # Ed 12-28 令：403/429/熔斷拒發＝見一次即全停（含後續腿與快照腿），
     # 不重試、不續跑；熔斷保持開＝出站零；恢復须人工（Ed）明示。
