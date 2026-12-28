@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 
 from realestate.adapters import H591
+from realestate.pause import PauseSignal, is_pause_class
 
 HTML_GZ = ".html.gz"
 
@@ -175,6 +176,10 @@ def run_round(ports, pool_dirs: list[Path], root: Path, *,
                 photo = getattr(p, "content", None) or b""
             except Exception as exc:                   # noqa: BLE001
                 err = (err + "; " if err else "") + f"photo failed: {exc}"
+        if err and is_pause_class(err):
+            # Ed 12-28 令：403/429/熔斷＝見一次即全停——舊「記帳續跑」曾造成
+            # 600 筆 deny 風暴（在牆前反覆撞頭＝再標記風險）。
+            raise PauseSignal("snap", err)
         if err or not html:
             degrade.record(it["url"], f"snap[{it['why']}]: {err or 'empty detail'}")
             index.execute(
