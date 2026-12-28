@@ -164,23 +164,6 @@ def main() -> int:
     client = EgressClient(SOCK, default_trace_id=a.round_id, session=chrome_sess)
     ports: dict = {}
 
-    # 591 WAF 的 API 只認「Chrome 指紋＋先 browsed 列表頁拿到的 session cookie
-    # （T591_TOKEN）」——實測 12-28：無 cookie 時 API p2 裝死；带 cookie p1..p3
-    # 全 200。每次開工先載一次列表頁（region 無關，cookie 是網域級）。只在
-    # Chrome 指紋軌做：requests 軌 Cookie 救不了指紋，不假裝。
-    prime_591 = "skip(no-chrome-fp)"
-    if chrome_sess is not None:
-        try:
-            EgressdPort(client, source="591").get(
-                "https://rent.591.com.tw/list?regionid=15&sectionid=0&limit=80",
-                headers={"Accept": ("text/html,application/xhtml+xml,"
-                                    "application/xml;q=0.9,*/*;q=0.8"),
-                         "Accept-Language": "zh-TW,zh;q=0.9"},
-                timeout=25)
-            prime_591 = "ok" if dict(chrome_sess.cookies) else "no-cookie"
-        except Exception as e:  # noqa: BLE001 —— 暖機失敗不殺整輪，報告可見
-            prime_591 = f"{type(e).__name__}: {str(e)[:120]}"
-
     def port_for(source):
         if source not in ports:
             ports[source] = EgressdPort(client, source=source)
@@ -189,7 +172,7 @@ def main() -> int:
     task_jobs = {k: v for k, v in build_jobs(port_for).items() if k in want}
     dc = Datacore(a.db)
     report = {"round_id": a.round_id, "ts": int(time.time()),
-              "transport": transport, "prime_591": prime_591, "tasks": {}}
+              "transport": transport, "tasks": {}}
     hard_fail, partials = [], []
     # Ed 12-28 令：403/429/熔斷拒發＝見一次即全停（含後續腿與快照腿），
     # 不重試、不續跑；熔斷保持開＝出站零；恢復须人工（Ed）明示。

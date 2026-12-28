@@ -10,7 +10,11 @@ from __future__ import annotations
 
 import time
 
-MAX_WAIT_S = 90.0   # 遵從閘道等待指示的累计上限；超時才記 FetchError（partial）
+# 遵從閘道等待指示的累计上限；超時才記 FetchError（partial）。
+# 12-28 推導修 90→600：上限必須 ≥ 政策最長合法單次等待。b591 政策最壞＝
+# 頁距上限(20+60)＋長休(180+300)≈560s；舊值 90s 會在閘門合法 RETRY_AFTER
+# 指示的中途放棄＝自己偽造出 rate_exhausted 中斷（12-28 台南租 p2 即此因）。
+MAX_WAIT_S = 600.0
 
 # Ed 12-28 鐵令：所有對外 request 必帶 header，嚴禁裸 UA。本端口是唯一出口，
 # 故在此結構性兜底——呼叫端沒帶 UA 就補瀏覽器 UA（帶了就不動，H591 等完整頭
