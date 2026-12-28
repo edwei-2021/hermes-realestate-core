@@ -114,3 +114,21 @@ def test_run_round_failure_records_and_continues(tmp_path):
                                since_epoch=SINCE, limit=50, degrade=dl)
     assert stat["failed"] == 1 and stat["saved"] == 2
     assert sink[0]["url"] == "https://www.sinyi.com.tw/buy/house/S5"  # 記帳 URL 續跑
+
+
+def test_phone_pool_keys_bare_still_no_fetch_591(tmp_path):
+    """1228 回歸：手機中繼池 key 是裸代碼（無 591: 前綴），源口徑以池名判
+    ——誤判成非 591 源會外打 591 詳情／圖床牆（photo 403 誤觸熔斷根因）。"""
+    rec = [("11789460", json.dumps({
+        "url": "https://sale.591.com.tw/home/house/detail/2/11789460.html",
+        "photo": "https://img2.591.com.tw/video/cover/3336931.png"}),
+        None, SINCE + 100)]
+    _pool(tmp_path / "t03_591phone.db", rec)
+    ports = {"591": Port({})}
+    stat = snapshots.run_round(ports, [tmp_path / "t03_591phone.db"],
+                               tmp_path / "s2", since_epoch=SINCE, limit=50,
+                               degrade=DegradeCollector("snap", 20, []))
+    assert stat["saved"] == 1 and stat["failed"] == 0
+    assert ports["591"].calls == []                     # 零外打
+    assert (tmp_path / "s2" / "591" / "11789460.json.gz").exists()
+
