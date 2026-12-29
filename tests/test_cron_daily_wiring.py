@@ -84,6 +84,30 @@ class TestCronDailyWiring(unittest.TestCase):
         job = jobs["t03"]["sinyi"](port)             # 不實際呼叫：render 走真站受管瀏覽器
         self.assertTrue(callable(job))               # 只驗接線可組裝（concat 邏輯另測）
 
+    def test_tnnsinyi_citywide_wiring(self):
+        """信義台南整城腿（Ed 12-29 補雙源）：zip3=None → URL 不接 -zip 後綴。"""
+        from unittest import mock
+        m = _load_cron_daily()
+        calls = []
+
+        def fake_render(url, **kw):
+            calls.append(url)
+            return '[["A1", "100萬|台南市中西區|測試路1號|建坪10坪"]]'
+
+        jobs = m.build_jobs(lambda s: FakePort())
+        rows = []
+        with mock.patch("realestate.managed_browser.render", fake_render):
+            try:
+                for row in jobs["tnnsinyi"]["sinyi"](FakePort())():
+                    rows.append(row)
+            except Capped:
+                pass                                  # 到 fuse 上限＝誠實 partial
+        self.assertEqual(calls[0], "https://www.sinyi.com.tw/buy/list/Tainan-city")
+        self.assertEqual(calls[1], "https://www.sinyi.com.tw/buy/list/Tainan-city/2")
+        self.assertTrue(all("/zip" not in u for u in calls))
+        self.assertTrue(rows and rows[0]["city"] == "台南市")
+        self.assertEqual(m.SINYI_TNN_PAGES, 200)      # 節拍推導 5頁/分×40分
+
     def test_concat_propagates_capped(self):
         m = _load_cron_daily()
 

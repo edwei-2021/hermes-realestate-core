@@ -1,0 +1,7 @@
+# 信義台南整城正常售（buy/list Tainan-city 全類；Ed 12-29 令開腿補台南雙源）
+# 分軌：本機＝信義腿；591 台南由手機軌供件（t03_591phone），housedb 聚合併雙源。
+# 整城 1116 頁（站方導航 12-29 實測）→ 每日 200 頁回填，中途被擋＝partial 續跑。
+kind: scan
+sources: ["sinyi"]
+pk_field:
+  sinyi: pk
