@@ -63,6 +63,11 @@ TN_SALE_FUSE = 150  # 本機不跑：台南售已由手機 5534 筆全量入庫 
 TN_RENT_FUSE = 80   # 12-28 補回正典值（12-27 23:54 Ed「能抓多少算多少」臨時 60，已約定做復）
 SINYI_SALE_PAGES = 100    # 每 zip3；兩區合計 200 頁/日＝Ed 下限（頁次制 10 頁/分）
 SINYI_RENT_SAMPLE = 400   # 詳情樣本（sitemap 全量更大——誠實 partial，P8 對照放開）
+# 信義台南腿（Ed 12-29 令開腿補雙源；獨立任務＝獨立池，分軌：本機管信義、
+# 手機管 591 台南，housedb 聚合自然併入）。fuse 推導：bsinyi rate 5 頁/分
+# ×40 分鐘輪距＝200 頁/日（daily 3000 非瓶頸；含台北信義 200 頁仍留 2600）。
+# 整城 1116 頁（站方導航實測 12-29）→ 回填約 6 個工作天，partial 續跑。
+SINYI_TNN_PAGES = 200
 
 # 單點異常記帳簿（URL＋原因）；閾值推導見 adapters.DegradeCollector docstring：
 # 列級 20（=一頁窗口 30 的 2/3，連續即結構問題）、頁級 3（連續 3 頁壞＝改版/封頁）、
@@ -120,6 +125,13 @@ def build_jobs(port_for, human=None):
             "591": lambda p: guarded("591", lambda: adapters.rows_rent_591(
                 p, regionid=15, max_pages=TN_RENT_FUSE,
                 degrade=_dl("tnnrent/591-rent", 20), human=human)),
+        },
+        "tnnsinyi": {
+            # 信義台南整城（Ed 12-29 補雙源）：zip3=None 整城列表；渲染出口
+            # 走受管瀏覽器 sidecar（bsinyi 桶），被擋＝源隔離 partial 續跑。
+            "sinyi": lambda p: guarded("sinyi", lambda: adapters.rows_sinyi_sale(
+                p, city_slug="Tainan-city", zip3=None,
+                max_pages=SINYI_TNN_PAGES)),
         },
         "tauc": {
             "court": lambda p: guarded("court", lambda: adapters.rows_court_toestate(

@@ -506,13 +506,17 @@ def rows_sinyi_sale(port, *, city_slug="Taipei-city", zip3="103", max_pages=1):
     URL slug 正典 12-20 修：站方列表改採 `Taipei-city` 格式（Q1 trace 實測
     舊 slug `taipei` 主文件 404→0 卡；新 slug 渲染 18 卡，docs Q1 覆核）。
 
+    zip3=None ＝整城列表（12-29 台南腿：站方導航直出 `/buy/list/Tainan-city`
+    全類清單，實測 18 卡/頁、站方最大頁碼 1116；不接 `/{zip3}-zip` 後綴）。
+
     port 不用——渲染出口走 sidecar 代理（同桶∕同熔斷∕同每日額度），
     非 EgressdPort。受管瀏覽器不可用 → RuntimeError → 源隔離，
     絕不降級回裸 playwright。
     """
     import json as _json
     from .managed_browser import render
-    base = f"https://www.sinyi.com.tw/buy/list/{city_slug}/{zip3}-zip"
+    base = (f"https://www.sinyi.com.tw/buy/list/{city_slug}"
+            + (f"/{zip3}-zip" if zip3 else ""))
     n_new = 0
     for n in range(1, max_pages + 1):
         out = render(base + ("" if n == 1 else f"/{n}"),
