@@ -146,7 +146,11 @@ def run_round(ports, pool_dirs: list[Path], root: Path, *,
         tag = Path(it["pool"]).stem.rsplit("_", 1)[-1]
         source = "591" if tag.startswith("591") else tag
         port = ports.get(source, ports.get("591"))
-        if port is None:
+        if port is None and source != "591":
+            # 591 快照＝L1 payload 落檔、不外打（1222 牆實證）→ 不需要 port。
+            # 1229 修：舊閘門對 591 也要求 port，純信義輪 ports 無 591 鍵，
+            # 手機池中繼 600 筆白燒記「no port」（因果矛盾：不用 port 的軌
+            # 被 port 必需性擋死）。只有真要外打的源才受 port 閘門管。
             degrade.record(it["url"], f"snap: no port for {source}")
             failed += 1
             continue
