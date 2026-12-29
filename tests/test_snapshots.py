@@ -133,6 +133,22 @@ def test_phone_pool_keys_bare_still_no_fetch_591(tmp_path):
     assert (tmp_path / "s2" / "591" / "11789460.json.gz").exists()
 
 
+def test_591_snap_survives_round_without_591_port(tmp_path):
+    """1229 回歸：591 快照＝L1 payload 落檔、不需要 port（1222 牆實證）。
+    純信義輪（如 tnnsinyi 回填）ports 無 591 鍵——舊閘門照樣要求 port，
+    手機池中繼整批白燒記「no port」（600 筆事故）。不用 port 的軌不受
+    port 必需性擋；只有真要外打的源才受閘門管。"""
+    rec = [("21496270", json.dumps({
+        "url": "https://sale.591.com.tw/home/house/detail/2/21496270.html"}),
+        None, SINCE + 100)]
+    _pool(tmp_path / "t03_591phone.db", rec)
+    stat = snapshots.run_round({"sinyi": Port({})}, [tmp_path / "t03_591phone.db"],
+                               tmp_path / "s3", since_epoch=SINCE, limit=50,
+                               degrade=DegradeCollector("snap", 20, []))
+    assert stat["saved"] == 1 and stat["failed"] == 0
+    assert (tmp_path / "s3" / "591" / "21496270.json.gz").exists()
+
+
 def test_403_first_hit_aborts_whole_round(tmp_path):
     """Ed 12-28 令：403/429/熔斷見一次即全停——不得再碰後面的物件。"""
     from realestate.pause import PauseSignal
