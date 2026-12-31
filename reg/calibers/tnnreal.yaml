@@ -1,0 +1,6 @@
+# 台南實價登錄 115S3（國土署 season zip；d=台南；售檔+租賃登錄檔雙池）
+kind: scan
+sources: [lvr, lvrrent]
+pk_field:
+  lvr: pk
+  lvrrent: pk

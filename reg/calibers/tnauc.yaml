@@ -1,0 +1,5 @@
+# 台南法拍全量（toestate city=台南市；12-31 台南補齊 sprint）
+kind: scan
+sources: [court]
+pk_field:
+  court: aid

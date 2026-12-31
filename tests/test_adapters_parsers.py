@@ -174,3 +174,67 @@ def test_sinyi_sale_canonical_slug(monkeypatch):
         list(adapters.rows_sinyi_sale(None, zip3="103"))
     assert seen["url"] == ("https://www.sinyi.com.tw/buy/list/"
                            "Taipei-city/103-zip")
+
+
+# ------------------------------------------------ 雙存鐵則 raw 直通（Ed 12-31）
+# 契約 t03-591-row-v2：payload.raw ＝源 target 全欄 − 揮發欄（VOLATILE_591）。
+_SALE_T = {"houseid": 5527536, "type": "2", "build_purpose": "公寓",
+           "title": "測試透天", "price": "350", "unitprice": "18.42",
+           "region_name": "台南市", "section_name": "永康區",
+           "street_name": "大興十七街", "address": "x", "area": "18.71",
+           "floor": "2/3", "houseage": "26", "posttime": "1天內",
+           "car_space_type": "5", "is_discount": "0", "is_map_search": "1",
+           "near_transport": "1", "type2": "公寓", "storage": "",
+           # 揮發欄三類各一（請求級/計數器/刷新旗標）——必須被剔除：
+           "bid_rank": "3", "browsenum": "999", "refreshtime": "1767111888",
+           "is_refresh": "1", "refresh_package_tag": "P1",
+           "m_recom": "1", "customer_view_count_total": "12",
+           "operation_tag": "hot"}
+
+
+def test_sale_591_raw_passthrough_drops_volatile():
+    page = {"data": {"total": 1, "house_list": [_SALE_T]}}
+    rows = list(adapters.rows_sale_591(Port([Resp(payload=page)]), regionid=1))
+    raw = rows[0]["raw"]
+    assert raw["title"] == "測試透天" and raw["area"] == "18.71"
+    assert "storage" in raw                       # 非選定欄也要在（全欄直通）
+    for k in adapters.VOLATILE_591:
+        assert k not in raw, k
+    assert raw["is_discount"] == "0"              # 真實調價旗標保留
+
+
+def test_sale_591_raw_stable_hash_across_crawls():
+    """同 target 兩輪爬取（揮發欄不同）→ raw 必相同＝池不產假 revision。"""
+    import hashlib as _h
+
+    def _fp(t):
+        page = {"data": {"total": 1, "house_list": [t]}}
+        rows = list(adapters.rows_sale_591(Port([Resp(payload=page)]),
+                                           regionid=1))
+        return _h.sha256(json.dumps(rows[0]["raw"], sort_keys=True,
+                                    ensure_ascii=False).encode()).hexdigest()
+    t2 = dict(_SALE_T, browsenum="1001", refreshtime="1767222222",
+              bid_rank="7")
+    assert _fp(_SALE_T) == _fp(t2)
+
+
+def test_rent_591_raw_passthrough():
+    t = {"id": 22534062, "type": 1, "price": "9,000", "price_unit": "元/月",
+         "address": "a", "title": "t", "floor": "4/5", "browsenum": "5",
+         "refreshtime": "1", "m_recom": "0"}
+    page = {"data": {"total": 1, "items": [t]}}
+    rows = list(adapters.rows_rent_591(Port([Resp(payload=page)]), regionid=1))
+    assert rows[0]["raw"]["floor"] == "4/5"
+    assert "browsenum" not in rows[0]["raw"]
+
+
+def test_raw_sink_receives_full_page_payload():
+    got = []
+    page = {"data": {"total": 1, "house_list": [_SALE_T]}}
+    list(adapters.rows_sale_591(Port([Resp(payload=page)]), regionid=1,
+                                raw_sink=lambda u, p, b: got.append((u, p, b))))
+    assert len(got) == 1
+    url, params, payload = got[0]
+    assert url.endswith("/v1/web/sale/list")
+    assert params["regionid"] == 1
+    assert payload["data"]["house_list"][0]["houseid"] == 5527536  # raw 未經篩選

@@ -23,6 +23,26 @@ from xml.etree import ElementTree
 
 UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/129.0 Safari/537.36")
+
+# 雙存鐵則（Ed 12-31）：抓取＝raw 原文層＋payload 全欄直通，禁只留選定欄。
+# 列表源 target 為 60+ 欄（probe 實測）；全量入 payload 前必剔除「揮發欄」，
+# 否則同掛牌每輪爬取 hash 必變 → 池假 revision 連發、下游 diff 全是噪音。
+# 剔除推導（三類，逐欄有因）：
+#   ① 請求級排序/推薦（同一秒重發就可能不同）：bid_rank, m_recom
+#   ② 隨時間遞增計數器（無業務事件也變）：browsenum, customer_view_count_total
+#   ③ 刷新/行銷旗標（仲介買曝光產生，非物件實質變化）：refreshtime,
+#      is_refresh, refresh_package_tag, operation_tag
+# 其餘欄位（含 is_down_price/is_hurry_price 等——它們反映仲介真實調價）全留。
+# 契約 t03-591-row-v2：手機端 conv_row 逐字一致，勿單邊改。
+VOLATILE_591 = frozenset({"bid_rank", "m_recom", "browsenum",
+                          "customer_view_count_total", "refreshtime",
+                          "is_refresh", "refresh_package_tag",
+                          "operation_tag"})
+
+
+def clean_raw(t: dict) -> dict:
+    """源 target 全欄直通（減揮發欄）——payload 的 raw 欄正典。"""
+    return {k: v for k, v in t.items() if k not in VOLATILE_591}
 # 12-27 加固：591 WAF 自 12-26 午后起對最小頭回 403（本機最後成功 12-26 09:48；
 # 同 IP Chrome 通行、python 最小頭死）。改為完整 XHR 頭組——瀏覽器對
 # bff-house 發 JSON XHR 時就是這組（sec-ch-ua／Sec-Fetch-*／Origin 齊全）。
@@ -100,8 +120,11 @@ class DegradeCollector:
             f"本輪共 {len(self.entries)} 筆異常已記帳）")
 
 
-def _bff_page(response, field: str) -> tuple[list, int]:
-    """A successful HTTP status alone cannot prove a complete 591 snapshot."""
+def _bff_page(response, field: str) -> tuple[list, int, dict]:
+    """A successful HTTP status alone cannot prove a complete 591 snapshot.
+
+    回傳 (rows, total, payload)——payload 為整頁原始 JSON（raw 原文層用）。
+    """
     try:
         payload = response.json()
     except (TypeError, ValueError) as exc:
@@ -121,7 +144,7 @@ def _bff_page(response, field: str) -> tuple[list, int]:
             (total == 0 and rows) or
             not all(isinstance(row, dict) for row in rows)):
         raise SourceDegraded("591", f"invalid {field}/total shape")
-    return rows, total
+    return rows, total, payload
 
 
 def _num(s):
@@ -135,7 +158,9 @@ def _num(s):
 
 # ---------------------------------------------------------------- 出售 591
 def rows_sale_591(port, *, regionid: int, price="0_1500", max_pages=3, city="",
-                  degrade: DegradeCollector | None = None, human=None):
+                  category=1,
+                  degrade: DegradeCollector | None = None, human=None,
+                  raw_sink=None):
     """bff v1 正常售（中古屋 type=2）。完整耗盡才正常結束；cap → Capped。
 
     price=None ＝全價帶（housedb 正典口徑：全量非篩選池，requirements/01；
@@ -147,7 +172,7 @@ def rows_sale_591(port, *, regionid: int, price="0_1500", max_pages=3, city="",
         human.warmup(port, "sale")
     off, seen = 0, set()
     for page in range(max_pages):
-        params = {"type": 2, "category": 1, "regionid": regionid,
+        params = {"type": 2, "category": category, "regionid": regionid,
                   "firstRow": off, "shType": "list",
                   "sort": 1}
         if price:
@@ -159,7 +184,7 @@ def rows_sale_591(port, *, regionid: int, price="0_1500", max_pages=3, city="",
                               **(human.profile.hdr_over() if human else {})})
         if human is not None:
             human.depart()
-        lst, total = _bff_page(r, "house_list")
+        lst, total, payload = _bff_page(r, "house_list")
         page_ids = [t.get("houseid") for t in lst if t.get("houseid")]
         if not lst:
             if total == 0:
@@ -178,6 +203,8 @@ def rows_sale_591(port, *, regionid: int, price="0_1500", max_pages=3, city="",
             continue
         if degrade is not None:
             degrade.ok()                       # 頁面可解析＝連續計數歸零
+        if raw_sink is not None:               # raw 原文層（雙存鐵則 12-31）
+            raw_sink(purl, params, payload)
         for t in lst:
             if t.get("type") != "2":
                 continue                       # 只留中古屋（正典規則）
@@ -206,7 +233,8 @@ def rows_sale_591(port, *, regionid: int, price="0_1500", max_pages=3, city="",
                    "community_name": t.get("community_name"),
                    "posttime": t.get("posttime"),
                    "url": f"https://sale.591.com.tw/home/house/detail/2/{hid}.html",
-                   "city": city}
+                   "city": city,
+                   "raw": clean_raw(t)}
         off += max(len(lst), 1)                # 依原始回傳窗口推進（含置頂廣告）
         if off >= total:
             return
@@ -220,7 +248,8 @@ def rows_sale_591(port, *, regionid: int, price="0_1500", max_pages=3, city="",
 
 # ---------------------------------------------------------------- 出租 591
 def rows_rent_591(port, *, regionid: int, max_pages=3,
-                  degrade: DegradeCollector | None = None, human=None):
+                  degrade: DegradeCollector | None = None, human=None,
+                  raw_sink=None):
     """bff v3 出租（items）。正典 rent_scan_v3 參數組。degrade 注入同售線。
     human 注入走真人化序列（見 rows_sale_591 說明）。"""
     if human is not None:
@@ -228,17 +257,17 @@ def rows_rent_591(port, *, regionid: int, max_pages=3,
     seen = set()
     for page in range(1, max_pages + 1):
         purl = "https://bff-house.591.com.tw/v3/web/rent/list"
-        r = port.get(purl,
-                     params={"timestamp": int(time.time() * 1000),
-                             "regionid": regionid, "group": 0,
-                             "firstRow": PAGE_WINDOW * (page - 1), "page": page,
-                             "shType": "list", "sort": 1},
+        params = {"timestamp": int(time.time() * 1000),
+                  "regionid": regionid, "group": 0,
+                  "firstRow": PAGE_WINDOW * (page - 1), "page": page,
+                  "shType": "list", "sort": 1}
+        r = port.get(purl, params=params,
                      headers={**H591, "Referer": "https://rent.591.com.tw/",
                               "Origin": "https://rent.591.com.tw",
                               **(human.profile.hdr_over() if human else {})})
         if human is not None:
             human.depart()
-        items, total = _bff_page(r, "items")
+        items, total, payload = _bff_page(r, "items")
         page_ids = [t.get("id") for t in items if t.get("id")]
         if not items:
             if total == 0:
@@ -252,6 +281,8 @@ def rows_rent_591(port, *, regionid: int, max_pages=3,
             continue                           # 跳頁續掃（page 制自然推進）
         if degrade is not None:
             degrade.ok()
+        if raw_sink is not None:               # raw 原文層（雙存鐵則 12-31）
+            raw_sink(purl, params, payload)
         for t in items:
             hid = t.get("id")
             if hid is None or hid == "":
@@ -277,7 +308,8 @@ def rows_rent_591(port, *, regionid: int, max_pages=3,
                    "town": t.get("region_name", ""), "floor": t.get("floor"),
                    "houseage": _num(t.get("houseage")),
                    "community_name": t.get("community_name"),
-                   "url": f"https://rent.591.com.tw/detail/{t.get('type', 1)}-{hid}"}
+                   "url": f"https://rent.591.com.tw/detail/{t.get('type', 1)}-{hid}",
+                   "raw": clean_raw(t)}
         if PAGE_WINDOW * page >= total:
             return
         if human is not None:
@@ -350,8 +382,14 @@ def rows_court_toestate(port, *, city="台北市", max_pages=1,
 
 # ---------------------------------------------------------------- 實價 plvr
 def rows_lvr_zip(port, *, season="115S3", city_prefix="a", file="a_lvr_land_a.csv",
-                 limit=None, degrade: DegradeCollector | None = None):
-    """國土署實價登錄 season zip（Ed 11-04 正典源）。pk＝官方「編號」。"""
+                 limit=None, degrade: DegradeCollector | None = None,
+                 tx_kind="sale"):
+    """國土署實價登錄 season zip（Ed 11-04 正典源）。pk＝官方「編號」。
+
+    tx_kind：租賃登錄檔（*_land_c.csv）傳 "rent"，預設售＝舊語意不變。
+    """
+    if tx_kind not in ("sale", "rent"):
+        raise ValueError(f"tx_kind 須 sale/rent，收到 {tx_kind!r}")
     url = ("https://plvr.land.moi.gov.tw/DownloadSeason"
            f"?season={season}&type=zip&fileName=lvr_landcsv.zip")
     r = port.get(url, headers={"User-Agent": UA}, timeout_s=180.0)
@@ -381,7 +419,7 @@ def rows_lvr_zip(port, *, season="115S3", city_prefix="a", file="a_lvr_land_a.cs
                     raise degrade.blown(n_bad)
                 continue
             continue
-        yield {"pk": f"{season}:{city_prefix}:{no}", "tx_kind": "sale",
+        yield {"pk": f"{season}:{city_prefix}:{no}", "tx_kind": tx_kind,
                "dataset": "actual_price",
                "district": row.get("鄉鎮市區"), "object": row.get("交易標的"),
                "address": row.get("土地位置建物門牌"),
@@ -400,8 +438,12 @@ def rows_lvr_zip(port, *, season="115S3", city_prefix="a", file="a_lvr_land_a.cs
 RENT_DETAIL = None  # 延後綁定，見函式內正典 regex
 
 
-def rows_sinyi_rent(port, *, limit=8, degrade: DegradeCollector | None = None):
+def rows_sinyi_rent(port, *, limit=8, degrade: DegradeCollector | None = None,
+                    city=None):
     """rent.xml sitemap（全站正源）→ 詳情 SSR。cap=limit 詳情（本輪抽樣）。
+
+    city 傳六都字串＝只收該都（詳情照抓、非該都略計，sitemap 無城市欄位）；
+    None＝全館舊語意。
 
     degrade 注入：單筆詳情抓取失敗／缺標題 → 記帳跳過續跑（Ed 12-22 令）；
     連續 limit 閘命中才停源。
@@ -445,6 +487,8 @@ def rows_sinyi_rent(port, *, limit=8, degrade: DegradeCollector | None = None):
             continue
         mp = re.search(r"租金([\d,，]+)", title) or re.search(r"([\d,]{2,})\s*元/月", d)
         mp2 = re.search(r"坪數[：:]\s*([\d.]+)\s*坪", d)
+        if city and mc.group(1) != city:
+            continue                           # 城市過濾：不計入 limit
         yield {"pk": code, "tx_kind": "rent", "source": "sinyi",
                "city": mc.group(1), "town": mc.group(2), "title": title[:70],
                "price": _num((mp or mp).group(1)) if mp else None,
