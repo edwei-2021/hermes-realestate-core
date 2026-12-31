@@ -128,11 +128,11 @@ def test_detail_pacing_and_url():
     for _ in range(20):
         if drv.maybe_look_detail(port, "rent", [1000, 1001, 1002]):
             seen += 1
-    docs = [c for c in port.calls if "detail" in c[0]]
+    docs = [c for c in port.calls if "bff-house" not in c[0]]  # 文件頁＝非列表API
     assert seen == len(docs)
     assert 3 <= seen <= 7                    # 每 3~5 頁一次（20 頁 → 4~6 上下）
     for url, hdrs in docs:
-        assert url.startswith("https://rent.591.com.tw/detail/")
+        assert url.startswith("https://rent.591.com.tw/")  # 詳情真格式＝裸 pk（detail/1- 為591不存在的自造格式，12-31實證）
         assert hdrs["Sec-Fetch-Mode"] == "navigate"
         assert hdrs["Sec-Fetch-Site"] == "same-origin"
     # 只用樣本內 id（前 5 筆）：
@@ -148,7 +148,8 @@ def test_rent_line_with_human_sequence():
     rows = list(rows_rent_591(port, regionid=15, max_pages=6, human=drv))
     urls = [u for u, _ in port.calls]
     assert urls[0] == humanize.DOC_ENTRY["rent"]          # 開場必先開網頁
-    docs = [u for u in urls if "detail" in u]
+    docs = [u for u in urls if "bff-house" not in u
+            and u.rstrip("/") != humanize.DOC_ENTRY["rent"].rstrip("/")]  # 排除開場網頁
     assert len(docs) == 1                                 # 穿插看物件×1
     assert len(rows) == 20
     assert waits                                          # 有真人化等待
