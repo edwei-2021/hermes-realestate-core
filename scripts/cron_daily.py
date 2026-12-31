@@ -23,6 +23,8 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import gzip
+import hashlib
 import json
 import os
 import sys
@@ -79,6 +81,34 @@ def _dl(tag: str, streak: int) -> adapters.DegradeCollector:
     return adapters.DegradeCollector(tag, streak, DEGRADES)
 
 
+# ── raw 原文層（Ed 12-31 雙存鐵則：raw 原文＋payload 全欄直通）──────────────
+# 列表頁整頁 JSON 落 /mnt/d/h-data/raw/591list/<腿>/<UTC日>/<epoch>-<sha12>.json.gz。
+# 失敗＝高聲（stderr ⛔）但不殺爬輪：D 碟離線時丟的是原文層，不是掛牌資料本身；
+# 寧可降為單存＋見報，不可靜默（12-31 鐵則的反面同样是事故）。
+RAW_LIST_ROOT = Path("/mnt/d/h-data/raw/591list")
+RAW_FAILS: list[str] = []
+
+
+def _raw_sink(tag: str):
+    def sink(purl, params, payload):
+        try:
+            body = json.dumps({"url": purl, "params": params,
+                               "ts_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ",
+                                                       time.gmtime()),
+                               "payload": payload},
+                              ensure_ascii=False).encode("utf-8")
+            day = time.strftime("%Y%m%d", time.gmtime())
+            d = RAW_LIST_ROOT / tag / day
+            d.mkdir(parents=True, exist_ok=True)
+            (d / f"{int(time.time())}-{hashlib.sha256(body).hexdigest()[:12]}"
+                  ".json.gz").write_bytes(gzip.compress(body, compresslevel=6))
+        except Exception as e:  # noqa: BLE001 —— 降單存必見報，禁靜默
+            msg = f"⛔raw層落檔失敗(自家盤問題非591) {tag}: {type(e).__name__}:{e}"
+            print(msg, file=sys.stderr)
+            RAW_FAILS.append(msg)
+    return sink
+
+
 def _concat(*gens):
     """串接多個 generator，延遲求值（第一段 Capped 照常向外傳＝誠實 partial）。
 
@@ -100,7 +130,8 @@ def build_jobs(port_for, human=None):
         "t03": {
             "591": lambda p: guarded("591", lambda: adapters.rows_sale_591(
                 p, regionid=1, price=None, max_pages=SALE_FUSE, city="台北市",
-                degrade=_dl("t03/591-sale", 20), human=human)),
+                degrade=_dl("t03/591-sale", 20), human=human,
+                raw_sink=_raw_sink("t03sale"))),
             "sinyi": lambda p: guarded("sinyi", lambda: _concat(
                 adapters.rows_sinyi_sale(p, city_slug="Taipei-city",
                                          zip3=SINYI_SALE_ZIP3[0],
@@ -112,19 +143,22 @@ def build_jobs(port_for, human=None):
         "trent": {
             "591": lambda p: guarded("591", lambda: adapters.rows_rent_591(
                 p, regionid=1, max_pages=RENT_FUSE,
-                degrade=_dl("trent/591-rent", 20), human=human)),
+                degrade=_dl("trent/591-rent", 20), human=human,
+                raw_sink=_raw_sink("trent591"))),
             "sinyi": lambda p: guarded("sinyi", lambda: adapters.rows_sinyi_rent(
                 p, limit=SINYI_RENT_SAMPLE, degrade=_dl("trent/sinyi-rent", 10))),
         },
         "tnnsale": {
             "591": lambda p: guarded("591", lambda: adapters.rows_sale_591(
                 p, regionid=15, price=None, max_pages=TN_SALE_FUSE, city="台南市",
-                degrade=_dl("tnnsale/591-sale", 20), human=human)),
+                degrade=_dl("tnnsale/591-sale", 20), human=human,
+                raw_sink=_raw_sink("tnnsale"))),
         },
         "tnnrent": {
             "591": lambda p: guarded("591", lambda: adapters.rows_rent_591(
                 p, regionid=15, max_pages=TN_RENT_FUSE,
-                degrade=_dl("tnnrent/591-rent", 20), human=human)),
+                degrade=_dl("tnnrent/591-rent", 20), human=human,
+                raw_sink=_raw_sink("tnnrent"))),
         },
         "tnnsinyi": {
             # 信義台南整城（Ed 12-29 補雙源）：zip3=None 整城列表；渲染出口
@@ -137,6 +171,29 @@ def build_jobs(port_for, human=None):
             "court": lambda p: guarded("court", lambda: adapters.rows_court_toestate(
                 p, city="台北市", max_pages=COURT_FUSE,
                 degrade=_dl("tauc/court", 3))),
+        },
+        "tnauc": {
+            # 台南法拍全量（toestate city 過濾；12-31 台南補齊 sprint）
+            "court": lambda p: guarded("court", lambda: adapters.rows_court_toestate(
+                p, city="台南市", max_pages=COURT_FUSE,
+                degrade=_dl("tnauc/court", 3))),
+        },
+        "tnnreal": {
+            # 台南實價登錄 115S3 整季（國土署 zip；d＝台南）。售檔含土地／車位
+            # 交易標的（object 欄區分）；租賃登錄檔另立池、tx_kind=rent。
+            "lvr": lambda p: guarded("lvr", lambda: adapters.rows_lvr_zip(
+                p, city_prefix="d", file="d_lvr_land_a.csv",
+                degrade=_dl("tnnreal/lvr", 20))),
+            "lvrrent": lambda p: guarded("lvr", lambda: adapters.rows_lvr_zip(
+                p, city_prefix="d", file="d_lvr_land_c.csv", tx_kind="rent",
+                degrade=_dl("tnnreal/lvrrent", 20))),
+        },
+        "tnnsinyirent": {
+            # 信義租屋整城台南（rent.xml sitemap 全量詳情→城市過濾；
+            # 12-31 補齊 sprint：Trent 抽樣 400 以整城掃替代，誠實耗盡才 complete）
+            "sinyi": lambda p: guarded("sinyi", lambda: adapters.rows_sinyi_rent(
+                p, limit=10000, city="台南市",
+                degrade=_dl("tnnsinyirent/sinyi", 60))),
         },
         "tlvr": {
             "lvr": lambda p: guarded("lvr", lambda: adapters.rows_lvr_zip(

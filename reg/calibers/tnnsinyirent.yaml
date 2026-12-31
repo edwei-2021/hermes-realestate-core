@@ -1,0 +1,5 @@
+# 信義租屋整城台南（rent.xml sitemap 全量詳情；城市過濾後入池）
+kind: scan
+sources: [sinyi]
+pk_field:
+  sinyi: pk
