@@ -308,7 +308,7 @@ def rows_rent_591(port, *, regionid: int, max_pages=3,
                    "town": t.get("region_name", ""), "floor": t.get("floor"),
                    "houseage": _num(t.get("houseage")),
                    "community_name": t.get("community_name"),
-                   "url": f"https://rent.591.com.tw/detail/{t.get('type', 1)}-{hid}",
+                   "url": f"https://rent.591.com.tw/{hid}",
                    "raw": clean_raw(t)}
         if PAGE_WINDOW * page >= total:
             return

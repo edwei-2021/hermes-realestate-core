@@ -166,7 +166,7 @@ class HumanDriver:
         self._pages_since_detail = 0
         self._detail_next = self.rng.randint(*DETAIL_EVERY)
         hid = self.rng.choice(sample_ids[:5])
-        url = (f"https://rent.591.com.tw/detail/1-{hid}" if kind == "rent"
+        url = (f"https://rent.591.com.tw/{hid}" if kind == "rent"
                else f"https://sale.591.com.tw/home/house/detail/2/{hid}.html")
         try:
             port.get(url, headers=self.doc_headers(kind))

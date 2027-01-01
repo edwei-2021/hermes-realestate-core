@@ -71,7 +71,7 @@ def test_rent_591_items_and_wan_conversion():
     rows = list(adapters.rows_rent_591(Port([Resp(payload=page)]), regionid=1))
     assert rows[0]["pk"] == "22534062" and rows[0]["price"] == 18999.0
     assert rows[1]["price"] == 12000.0                  # 萬/月 → 元
-    assert rows[0]["url"] == "https://rent.591.com.tw/detail/1-22534062"
+    assert rows[0]["url"] == "https://rent.591.com.tw/22534062"
 
 
 # ------------------------------------------------------------------ 法拍 toestate
